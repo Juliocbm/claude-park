@@ -30,6 +30,8 @@ const OWNER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 const POLL_MS = 2_000
 // Un elemento que empieza con `/`: el nombre del comando y lo que le sigue
 const SLASH_COMMAND = /^\/(\S+)(?:\s+([\s\S]*))?$/
+// Un texto que el motor tomaría por un comando: empieza con `/` tras los espacios
+const isSlashText = (text: string) => text.trimStart().startsWith('/')
 
 // El registro que deja `/park` en la conversación, que el modelo lee en su siguiente petición
 const RECORD = /<command-name>\/(?:[\w-]+:)?park<\/command-name>/
@@ -86,8 +88,13 @@ let writes: Promise<void> = Promise.resolve()
 // Las entregas van una tras otra; `queued` es la que espera su turno
 let deliveries: Promise<void> = Promise.resolve()
 let queued: Promise<void> | undefined
-// Los elementos por los que ya se avisó que la caja tiene texto: un aviso por elemento
+// Los elementos por los que ya se avisó que la caja tiene texto: un aviso mientras esperan
 const warned = new Set<string>()
+// Los eventos de la entrega que aún no se pudieron guardar, en orden. La pila se lee como si ya
+// estuvieran (un elemento ya entregado no se vuelve a entregar) y se reintentan en cada vuelta.
+const unsaved: { type: string; id: string; data: object; at: number; n: number }[] = []
+// Ya se avisó del fallo en curso: un aviso hasta que se vuelva a guardar
+let saveWarned = false
 // La línea de estado mostrada: solo se vuelve a fijar cuando cambia
 let shownStatus: string | undefined
 
@@ -107,7 +114,8 @@ export const register: Register = (on, options) => {
       configDir: () => $.env.get('CLAUDE_CONFIG_DIR'),
       surface: () => $.session.surface(),
       readBox: () => $.prompt.read(),
-      fillBox: (text: string) => $.prompt.fill({ text }),
+      // Agregando, en una caja que se leyó vacía: una tecla que llegue entre la lectura y la escritura no se borra
+      fillBox: (text: string) => $.prompt.fill({ text, mode: 'append' }),
       // Como mensaje del dueño: el modelo lo lee tal cual, sin «el plugin envió…»
       submit: (text: string) => $.prompt.submit({ text, asUser: true }),
       // Como si el dueño hubiera tecleado `/command args`
@@ -204,6 +212,11 @@ export const register: Register = (on, options) => {
     const closing = store !== undefined && sessionId !== ''
     const oldId = sessionId
     if (closing) {
+      // Lo entregado que no se pudo guardar, una última vez; lo que siga sin guardarse se pierde
+      // con la sesión, y el barrido de abajo deja ese elemento en pendiente
+      await flush()
+      unsaved.length = 0
+      saveWarned = false
       // Con los estados crudos (la sesión que cierra aún figura viva) y sin depender de su latido:
       // `cancel` acepta waiting e in-box y deja el elemento en su lugar (R14)
       const { items } = reduce(await store.load(), () => true)
@@ -366,14 +379,45 @@ function reportFailure (error: unknown): void {
 
 async function deliverNext (): Promise<void> {
   if (closed || host === undefined) return
+  await flush()
   // El archivo manda: se relee justo antes de entregar
   const { items } = await pile()
+  // Lo que ya no espera puede volver a avisar si vuelve a esperar
+  for (const id of warned) if (!items.some(item => item.id === id && item.status === 'waiting')) warned.delete(id)
   const item = pickDelivery(items, sessionId, currentTurn())
   if (item === null) return showStatus(items)
   const n = items.indexOf(item) + 1
   if (settings.delivery === 'send') await send(item, n)
   else await putInBox(item, n)
   showStatus((await pile()).items)
+}
+
+/**
+ * Guarda un evento de la entrega. Si no se puede, queda en `unsaved`: la pila lo cuenta igual y
+ * se reintenta en la siguiente vuelta.
+ */
+async function record (type: string, id: string, data: object, n: number): Promise<void> {
+  if (host === undefined) return
+  unsaved.push({ type, id, data, at: await host.now(), n })
+  await flush()
+}
+
+/** Guarda en orden lo que falta; al primer fallo se detiene y se lo dice al dueño una vez. */
+async function flush (): Promise<void> {
+  for (let event = unsaved[0]; event !== undefined; event = unsaved[0]) {
+    try {
+      await store.append(event.type, event.id, event.data, event.at)
+    } catch (error) {
+      reportFailure(error)
+      if (!saveWarned) {
+        saveWarned = true
+        host?.toast(t(lang, 'toast.notSaved', { n: event.n, reason: error instanceof Error ? error.message : String(error) }))
+      }
+      return
+    }
+    unsaved.shift()
+  }
+  saveWarned = false
 }
 
 /** Solo en una caja vacía: si el dueño tiene texto escrito, se le avisa una vez y se reintenta. */
@@ -388,8 +432,9 @@ async function putInBox (item: Item, n: number): Promise<void> {
   }
   // Si la caja no lo toma (un diálogo abierto, sin caja), sigue esperando
   if (!(await host.fillBox(item.text)).isFilled) return
-  await store.append('in-box', item.id, { session: sessionId }, await host.now())
+  // El aviso de entrega va antes: el de un fallo al guardar, si lo hay, es el que queda a la vista
   host.toast(t(lang, 'toast.inBox', { n }))
+  await record('in-box', item.id, { session: sessionId }, n)
 }
 
 /**
@@ -401,9 +446,9 @@ async function putInBox (item: Item, n: number): Promise<void> {
  */
 async function send (item: Item, n: number): Promise<void> {
   if (host === undefined) return
-  const slash = SLASH_COMMAND.exec(item.text)
+  const slash = isSlashText(item.text) ? SLASH_COMMAND.exec(item.text.trimStart()) : null
   const command = slash !== null && (await host.commandNames()).includes(slash[1] ?? '') ? slash : null
-  if (command === null && item.text.trimStart().startsWith('/')) return putInBox(item, n)
+  if (command === null && isSlashText(item.text)) return putInBox(item, n)
   let reason: string | undefined
   try {
     if (command === null) reason = (await host.submit(item.text)).drop
@@ -411,13 +456,12 @@ async function send (item: Item, n: number): Promise<void> {
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
   }
-  const at = await host.now()
   if (reason === undefined) {
-    await store.append('sent', item.id, { session: sessionId, text: item.text }, at)
     host.toast(t(lang, 'toast.sent', { n }))
+    await record('sent', item.id, { session: sessionId, text: item.text }, n)
   } else {
-    await store.append('cancel', item.id, {}, at)
     host.toast(t(lang, 'toast.notDelivered', { n, reason }))
+    await record('cancel', item.id, {}, n)
   }
 }
 
@@ -430,10 +474,10 @@ async function settleBox (text: string, isCommand: boolean): Promise<void> {
   if (closed || host === undefined) return
   const { items } = await pile()
   const item = items.find(other => other.status === 'in-box' && other.target === sessionId)
-  if (item === undefined || (isCommand && !item.text.startsWith('/'))) return
-  const at = await host.now()
-  if (matchesParked(item.text, text)) await store.append('sent', item.id, { session: sessionId, text }, at)
-  else await store.append('back', item.id, {}, at)
+  if (item === undefined || (isCommand && !isSlashText(item.text))) return
+  const n = items.indexOf(item) + 1
+  if (matchesParked(item.text, text)) await record('sent', item.id, { session: sessionId, text }, n)
+  else await record('back', item.id, {}, n)
   showStatus((await pile()).items)
 }
 
@@ -473,7 +517,10 @@ async function snapshot (now: number) {
     const record = byId.get(id)
     return record !== undefined && isAlive(record, now)
   }
-  const { items, sent }: { items: Item[]; sent: Item[] } = reduce(events, alive)
+  // Lo que esta sesión entregó y aún no pudo guardar cuenta como guardado, después de lo suyo
+  const writer = `s-${sessionId}`
+  const pending = unsaved.map(({ type, id, data, at }) => ({ ...data, v: 1, w: writer, n: Number.MAX_SAFE_INTEGER, at, type, id }))
+  const { items, sent }: { items: Item[]; sent: Item[] } = reduce([...events, ...pending], alive)
   return { items, sent, sessions: byId }
 }
 

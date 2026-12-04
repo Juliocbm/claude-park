@@ -37,14 +37,19 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   // Lo que cambia entre pruebas: el id de la sesión (cambia con /clear), la raíz, su conversación y la superficie
   const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[] }
   // La caja del chat y lo que la sesión recibe: lo escrito en la caja, los mensajes, los comandos, los avisos y la línea de estado
-  const box = { text: '' }
+  // `typeAfterRead`: lo que el dueño teclea justo después de que el mod lee la caja
+  const box = { text: '', typeAfterRead: '' }
   const fill: { isFilled: boolean; refusal?: 'dialog' } = { isFilled: true }
   const submit: { drop?: string } = {}
   const fills: string[] = []
+  const fillModes: string[] = []
   const prompts: { text: string; origin: unknown }[] = []
   const runs: { command: string; args: string; origin: unknown }[] = []
-  // Los comandos que existen en la sesión (`$.command.list()`)
+  // Los comandos que existen en la sesión (`$.command.list()`) y las fallas de `command.list` y de `command.run` del mod
   const commandNames = ['compact', 'clear', 'park']
+  const failures: { list?: string; run?: string } = {}
+  // Escribir en la carpeta de registros falla (`log`), o empieza a fallar justo después de entregar (`after`)
+  const writes: { log?: string; after?: 'submit' | 'fill' } = {}
   const toasts: string[] = []
   const statuses: (string | undefined)[] = []
   // Cuántas veces se leyó la carpeta de registros de la pila
@@ -63,12 +68,20 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     if (submit.drop !== undefined) return { drop: submit.drop }
     // Lo que manda el dueño sale de su caja
     if (e.origin.kind !== 'plugin' && !e.isMeta) box.text = ''
+    if (e.origin.kind === 'plugin' && writes.after === 'submit') writes.log = 'EBUSY: resource busy'
     return { text: e.text }
   })
-  on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
+  on('prompt.read', () => {
+    const text = box.text
+    box.text += box.typeAfterRead
+    box.typeAfterRead = ''
+    return { value: { text, cursor: text.length } }
+  })
   on('prompt.fill', ($, e) => {
     fills.push(e.text)
-    if (fill.isFilled) box.text = e.text
+    fillModes.push(e.mode)
+    if (fill.isFilled) box.text = e.mode === 'append' ? box.text + e.text : e.text
+    if (writes.after === 'fill') writes.log = 'EBUSY: resource busy'
     return { ...fill }
   })
   on('ui.toast', ($, e) => {
@@ -92,9 +105,12 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   })
   on('command.run', ($, e) => {
     runs.push({ command: e.command, args: e.args, origin: e.origin })
+    if (failures.run !== undefined && e.origin.kind === 'plugin') throw new Error(failures.run)
     return { text: 'no plugin answered' }
   })
-  on('command.list', () => ({ value: commandNames.map(name => ({ name, description: '', source: 'builtin' as never })) }))
+  on('command.list', () => failures.list !== undefined
+    ? { deny: failures.list }
+    : { value: commandNames.map(name => ({ name, description: '', source: 'builtin' as never })) })
   on('ui.log', ($, e) => {
     logs.push(e.text)
     return { value: undefined }
@@ -105,6 +121,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
   on('fs.write', ($, e) => {
+    if (writes.log !== undefined && key(e.path).startsWith(`${WS}/log/`)) return { deny: writes.log }
     files.set(key(e.path), e.text)
     return { value: undefined }
   })
@@ -119,7 +136,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, prompts, runs, toasts, statuses, reads }
+  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads }
 }
 type World = ReturnType<typeof world>
 
@@ -833,4 +850,149 @@ test('al cerrar la sesión deja de mirar la pila', { options: { language: 'en' }
   const closed = w.reads.log
   await w.clock.advance(10_000)
   expect(w.reads.log).toBe(closed)
+})
+
+// ── Fallos al guardar y casos de la revisión (ronda 1) ─────────────────────────
+
+/** Si `text` es el aviso `key` de `#n`, con cualquier motivo. */
+const isToast = (text: string | undefined, key: string, n: number) => {
+  const [head = '', tail = ''] = t('en', key, { n, reason: '\u0001' }).split('\u0001')
+  return text !== undefined && text.startsWith(head) && text.endsWith(tail)
+}
+
+test('si no se puede guardar lo enviado no se vuelve a enviar, avisa una vez y se guarda cuando se puede', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  w.writes.after = 'submit'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.prompts).toHaveLength(1)
+  expect(w.events()).toEqual([])
+  expect(w.toasts).toHaveLength(2)
+  expect(w.toasts[0]).toBe(t('en', 'toast.sent', { n: 1 }))
+  expect(isToast(w.toasts[1], 'toast.notSaved', 1)).toBe(true)
+  expect(w.toasts[1]).toContain('EBUSY')
+  // las vueltas siguientes, con la sesión libre, no lo mandan otra vez ni repiten el aviso
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.prompts).toHaveLength(1)
+  expect(w.toasts).toHaveLength(2)
+  delete w.writes.after
+  delete w.writes.log
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0', session: 's1', text: 'uno' })])
+  expect(w.prompts).toHaveLength(1)
+})
+
+test('al cerrar la sesión guarda lo enviado que faltaba antes del barrido', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  w.writes.after = 'submit'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([])
+  delete w.writes.after
+  delete w.writes.log
+  await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } })
+  expect(w.events().map(e => `${e.type} ${e.id}`)).toEqual(['sent x-ext:0'])
+})
+
+test('si no se puede guardar que quedó en la caja no se vuelve a escribir ni avisa caja ocupada, y lo que manda el dueño cuenta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.writes.after = 'fill'
+  writeExt(w, waitingFor(['uno', 'dos']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.events()).toEqual([])
+  expect(w.toasts[0]).toBe(t('en', 'toast.inBox', { n: 1 }))
+  expect(isToast(w.toasts[1], 'toast.notSaved', 1)).toBe(true)
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.toasts).toHaveLength(2)
+  // el dueño lo manda mientras sigue sin poder guardarse: queda contado, sin otro aviso
+  await owner($, 'uno')
+  await w.clock.settle()
+  expect(w.toasts).toHaveLength(2)
+  delete w.writes.after
+  delete w.writes.log
+  await w.clock.advance(POLL)
+  expect(w.events().map(e => `${e.type} ${e.id}`)).toEqual(['in-box x-ext:0', 'sent x-ext:0', 'in-box x-ext:1'])
+  expect(w.fills).toEqual(['uno', 'dos'])
+})
+
+test('un /comando con espacios delante se trata igual: corre como comando en send y lo resuelve el comando del dueño en la caja', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['  /compact x']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['  /compact x'])
+  await ownerCommand($, 'compact', 'x')
+  await w.clock.settle()
+  expect(w.events().map(e => `${e.type} ${e.id}`)).toEqual(['in-box x-ext:0', 'sent x-ext:0'])
+})
+
+test('con delivery send un /comando con espacios delante corre como comando', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['  /compact x']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.runs).toEqual([expect.objectContaining({ command: 'compact', args: 'x' })])
+  expect(w.fills).toEqual([])
+})
+
+test('la caja se llena agregando: lo que el dueño teclea entre la lectura y la escritura no se borra', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.box.typeAfterRead = 'k'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fillModes).toEqual(['append'])
+  expect(w.box.text).toBe('kuno')
+})
+
+test('un elemento que deja de esperar y vuelve a esperar avisa de nuevo que la caja está ocupada', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.box.text = 'lo que el dueño está escribiendo'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.toasts).toEqual([t('en', 'toast.boxBusy', { n: 1 })])
+  writeExt(w, [...waitingFor(['uno']), { type: 'cancel', id: 'x-ext:0' }])
+  await w.clock.advance(POLL)
+  writeExt(w, [...waitingFor(['uno']), { type: 'cancel', id: 'x-ext:0' }, { type: 'run', id: 'x-ext:0', target: 's1' }])
+  await w.clock.advance(POLL)
+  expect(w.toasts).toEqual([t('en', 'toast.boxBusy', { n: 1 }), t('en', 'toast.boxBusy', { n: 1 })])
+})
+
+test('con delivery send, si $.command.run rechaza, vuelve a pendiente y avisa una sola vez', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  w.failures.run = 'compact is busy'
+  writeExt(w, waitingFor(['/compact keep the tests']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'cancel', id: 'x-ext:0' })])
+  expect(w.toasts).toHaveLength(1)
+  // el motor rechaza la llamada con su propio motivo (aquí, el de un hook de prueba que lanza)
+  expect(isToast(w.toasts[0], 'toast.notDelivered', 1)).toBe(true)
+  await w.clock.advance(POLL)
+  expect(w.runs).toHaveLength(1)
+  expect(w.toasts).toHaveLength(1)
+})
+
+test('con delivery send, si no se pueden listar los comandos, no cancela y lo reintenta en la siguiente vuelta', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  w.failures.list = 'list down'
+  writeExt(w, waitingFor(['/compact keep the tests']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([])
+  expect(w.runs).toEqual([])
+  expect(w.toasts).toEqual([])
+  delete w.failures.list
+  await w.clock.advance(POLL)
+  expect(w.runs).toEqual([expect.objectContaining({ command: 'compact', args: 'keep the tests' })])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0' })])
 })

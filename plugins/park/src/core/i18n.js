@@ -51,6 +51,7 @@ export const MESSAGES = {
     'toast.sent': '#{n} was sent.',
     'toast.boxBusy': '#{n} is ready, but your chat box has text. Clear it.',
     'toast.notDelivered': '#{n} was not delivered: {reason}',
+    'toast.notSaved': 'Park could not save the change to #{n} ({reason}). It will keep trying.',
     statusLine: 'park: {count} · {waiting} waiting',
   },
   es: {
@@ -98,6 +99,7 @@ export const MESSAGES = {
     'toast.sent': 'Se envió #{n}.',
     'toast.boxBusy': '#{n} está listo, pero tu cuadro de chat tiene texto. Bórralo.',
     'toast.notDelivered': 'No se entregó #{n}: {reason}',
+    'toast.notSaved': 'Park no pudo guardar el cambio de #{n} ({reason}). Lo seguirá intentando.',
     statusLine: 'park: {count} · {waiting} en espera',
   },
 }

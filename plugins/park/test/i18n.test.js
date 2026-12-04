@@ -37,6 +37,7 @@ const TABLE = {
   'toast.sent': ['n'],
   'toast.boxBusy': ['n'],
   'toast.notDelivered': ['n', 'reason'],
+  'toast.notSaved': ['n', 'reason'],
   statusLine: ['count', 'waiting'],
 }
 
