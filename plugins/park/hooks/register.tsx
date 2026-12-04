@@ -10,7 +10,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
-import { accountLabel, BEAT_MS, isAlive } from '../src/core/sessions.js'
+import { accountLabel, BEAT_MS, isAlive, openSessions } from '../src/core/sessions.js'
 import { createStore } from '../src/core/store.js'
 import { initialTurn, onStop, onTurnComplete, onTurnStart, type TurnState } from '../src/core/turn.js'
 import { resolveLanguage, t, type Lang } from '../src/core/i18n.js'
@@ -529,11 +529,9 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
   const at = await $.clock.now()
   switch (command.kind) {
     case 'help':
-    // R3: hasta la Tarea 10
-    case 'run':
-    case 'now':
-    case 'cancel':
       return { text: t(lang, 'cmd.help') }
+    case 'run':
+      return runItem($, command.n)
     case 'bad':
       return { text: t(lang, 'badUsage', { usage: usageOf(command.usage) }) }
     case 'add': {
@@ -558,6 +556,14 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
     case 'rm':
       await store.append('remove', item.id, {}, at)
       return { text: t(lang, 'removed', { n }) }
+    case 'now':
+      // Solo un elemento que espera: `now` no hace nada sobre otro estado
+      if (item.status !== 'waiting' || !(await commit('now', item.id, {}, n, other => other.status === 'waiting'))) return { text: t(lang, 'notFound', { n }) }
+      await tryDeliver()
+      return { text: t(lang, 'nowSet', { n }) }
+    case 'cancel':
+      if (!(item.status === 'waiting' || item.status === 'in-box') || !(await commit('cancel', item.id, {}, n, isCancellable))) return { text: t(lang, 'notFound', { n }) }
+      return { text: t(lang, 'cancelled', { n }) }
     case 'up': {
       // Antes del elemento N-1; R7: el primero ya está arriba y no se escribe nada
       const above = itemByNumber(items, n - 1)
@@ -572,6 +578,101 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
     }
   }
   throw new Error(`park: unknown command ${String(command.kind)}`)
+}
+
+const isRunnable = (item: Item) => item.status === 'pending' || item.status === 'waiting'
+const isCancellable = (item: Item) => item.status === 'waiting' || item.status === 'in-box'
+// `$.ui.ask` muestra de 2 a 4 opciones
+const ASK_MAX = 4
+
+/**
+ * Escribe un evento del dueño por el mismo camino que la entrega (`record`, en su cadena): si no
+ * se puede guardar, la pila lo cuenta igual. El elemento se vuelve a mirar justo antes: durante una
+ * pregunta pudo cambiar. Devuelve si lo escribió.
+ */
+async function commit (type: string, id: string, data: object, n: number, valid: (item: Item) => boolean): Promise<boolean> {
+  let written = false
+  let failure: unknown
+  await serial(async () => {
+    try {
+      const item = (await pile()).items.find(other => other.id === id)
+      if (item === undefined || !valid(item)) return
+      await record(type, id, data, n)
+      written = true
+    } catch (error) {
+      failure = error
+    }
+  })
+  if (failure !== undefined) throw failure
+  return written
+}
+
+/** El nombre de una sesión para mostrarla: el suyo, o un id corto si no tiene. */
+const labelOf = (session: SessionRecord) => session.name !== '' ? session.name : session.id.slice(0, 8)
+
+/**
+ * `run [N]`: pregunta qué elemento (si falta) y a dónde va. Las preguntas muestran los elementos solo
+ * por su número. Si el dueño cierra un diálogo no se escribe nada y se responde la ayuda.
+ */
+async function runItem ($: Engine, requested: number | undefined): Promise<{ text: string }> {
+  const help = { text: t(lang, 'cmd.help') }
+  // Rechaza cuando el dueño cierra el diálogo
+  const ask = (question: string, options: string[]): Promise<string | undefined> =>
+    $.ui.ask(question, options).then(answer => answer, () => undefined)
+  const now = await $.clock.now()
+  const { items, sessions } = await snapshot(now)
+
+  let n = requested
+  if (n === undefined) {
+    const runnable = items.map((item, i) => ({ item, n: i + 1 })).filter(({ item }) => isRunnable(item))
+    if (runnable.length === 0) return { text: t(lang, 'listEmpty') }
+    if (runnable.length === 1) {
+      n = runnable[0]?.n
+    } else {
+      const answer = await ask(t(lang, 'ask.whichItem'), runnable.slice(0, ASK_MAX).map(entry => `#${entry.n}`))
+      const typed = answer === undefined ? null : /^\s*#?(\d+)\s*$/.exec(answer)
+      if (typed === null) return help
+      n = Number(typed[1])
+    }
+  }
+  const item = n === undefined ? undefined : itemByNumber(items, n)
+  if (n === undefined || item === undefined || !isRunnable(item)) return { text: t(lang, 'notFound', { n: n ?? 0 }) }
+
+  const others = openSessions([...sessions.values()], now).filter(session => session.id !== sessionId)
+  const related = item.related?.session
+  const relatedRecord = related === undefined || related === sessionId ? undefined : others.find(session => session.id === related)
+  const labels = {
+    related: relatedRecord === undefined ? undefined : t(lang, 'ask.related', { session: labelOf(relatedRecord) }),
+    thisSession: t(lang, 'ask.thisSession'),
+    otherOpen: others.length > 0 ? t(lang, 'ask.otherOpen') : undefined,
+    newSession: t(lang, 'ask.newSession')
+  }
+  const options = [labels.related, labels.thisSession, labels.otherOpen, labels.newSession].filter((label): label is string => label !== undefined)
+  const where = await ask(t(lang, 'ask.where', { n }), options)
+  if (where === undefined) return help
+
+  let target: string
+  if (where === labels.newSession) {
+    // Sin abrir terminal: el texto del dueño no pasa por la línea de comandos de ningún shell
+    return (await $.ui.copy({ text: item.text })).isCopied ? { text: t(lang, 'copiedForNew', { n }) } : help
+  } else if (where === labels.thisSession) {
+    target = sessionId
+  } else if (labels.related !== undefined && where === labels.related && relatedRecord !== undefined) {
+    target = relatedRecord.id
+  } else if (where === labels.otherOpen) {
+    // Con una sola otra sesión abierta no hay nada que elegir: 2–4 opciones es lo que muestra el diálogo
+    const choices = others.slice(0, ASK_MAX)
+    const answer = choices.length === 1 ? labelOf(choices[0] as SessionRecord) : await ask(t(lang, 'ask.whichSession'), choices.map(labelOf))
+    if (answer === undefined) return help
+    const chosen = others.find(session => labelOf(session) === answer || session.name === answer || session.id === answer || (answer !== '' && session.id.startsWith(answer)))
+    if (chosen === undefined) return { text: t(lang, 'notFound', { n }) }
+    target = chosen.id
+  } else {
+    return help
+  }
+  if (!(await commit('run', item.id, { target }, n, isRunnable))) return { text: t(lang, 'notFound', { n }) }
+  await tryDeliver()
+  return { text: t(lang, 'queued', { n }) }
 }
 
 /** Cada fila va a `$.ui.log`, que el modelo no lee; la respuesta solo dice cuántas. */
