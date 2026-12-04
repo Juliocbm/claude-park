@@ -7,6 +7,7 @@
 // - La pila vive en ~/.park/, un archivo por escritor (store.js).
 import type { EngineInterface, Register } from 'claude-code'
 
+import { matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive } from '../src/core/sessions.js'
@@ -23,6 +24,12 @@ type SessionRecord = { id: string; name: string; state: SessionState; beat: numb
 const NAME_MAX = 40
 // Un mensaje que no escribió el dueño: el registro de un comando o un recordatorio del sistema
 const NOT_OWNER_TEXT = /^<(?:command-|local-command|system-reminder)/
+// Lo que el dueño escribe: en la terminal, desde Remote Control, o desde un anfitrión del SDK como VS Code
+const OWNER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
+// Cada cuánto mira una sesión libre si le toca un elemento (ms)
+const POLL_MS = 2_000
+// Un elemento que empieza con `/`: el nombre del comando y lo que le sigue
+const SLASH_COMMAND = /^\/(\S+)(?:\s+([\s\S]*))?$/
 
 // El registro que deja `/park` en la conversación, que el modelo lee en su siguiente petición
 const RECORD = /<command-name>\/(?:[\w-]+:)?park<\/command-name>/
@@ -52,17 +59,36 @@ function applyTurn (turn: TurnState): void {
 }
 const currentTurn = (): TurnState => ({ busy, background, lastTurnNormal })
 
-// Lo que `writeBeat` necesita de la sesión abierta. El motor no deja guardar `$` en una variable
-// (como con `fs` en el almacén): se guardan cierres que lo llaman.
-let host: { now: () => Promise<number>; configDir: () => Promise<string | undefined>; surface: () => Promise<string | null> } | undefined
+// Lo que `writeBeat` y `tryDeliver` necesitan de la sesión abierta. El motor no deja guardar `$`
+// en una variable (como con `fs` en el almacén): se guardan cierres que lo llaman.
+let host: {
+  now: () => Promise<number>
+  configDir: () => Promise<string | undefined>
+  surface: () => Promise<string | null>
+  readBox: () => Promise<{ text: string }>
+  fillBox: (text: string) => Promise<{ isFilled: boolean }>
+  submit: (text: string) => Promise<{ drop?: string }>
+  runCommand: (command: string, args: string) => Promise<unknown>
+  toast: (text: string) => void
+  status: (text: string) => void
+  debug: (text: string) => void
+} | undefined
 let home = ''
 let root = ''
 let slug = ''
 let beatTimer: { cancel: () => void } | undefined
-// Después de `session.end` no se escribe otro latido: el último lleva `beat: 0`
+let pollTimer: { cancel: () => void } | undefined
+// Después de `session.end` no se escribe otro latido (el último lleva `beat: 0`) ni se entrega nada
 let closed = true
 // Las escrituras del registro de la sesión van una tras otra, y el cierre es la última
 let writes: Promise<void> = Promise.resolve()
+// Las entregas van una tras otra; `queued` es la que espera su turno
+let deliveries: Promise<void> = Promise.resolve()
+let queued: Promise<void> | undefined
+// Los elementos por los que ya se avisó que la caja tiene texto: un aviso por elemento
+const warned = new Set<string>()
+// La línea de estado mostrada: solo se vuelve a fijar cuando cambia
+let shownStatus: string | undefined
 
 export const register: Register = (on, options) => {
   settings = {
@@ -78,13 +104,22 @@ export const register: Register = (on, options) => {
     host = {
       now: () => $.clock.now(),
       configDir: () => $.env.get('CLAUDE_CONFIG_DIR'),
-      surface: () => $.session.surface()
+      surface: () => $.session.surface(),
+      readBox: () => $.prompt.read(),
+      fillBox: (text: string) => $.prompt.fill({ text }),
+      // Como mensaje del dueño: el modelo lo lee tal cual, sin «el plugin envió…»
+      submit: (text: string) => $.prompt.submit({ text, asUser: true }),
+      // Como si el dueño hubiera tecleado `/command args`
+      runCommand: (command: string, args: string) => $.command.run({ command, args }),
+      toast: (text: string) => $.ui.toast(text),
+      status: (text: string) => $.ui.status(text),
+      debug: (text: string) => $.ui.log(text, { to: 'debug' })
     }
     home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
     if (home === '') throw new Error('park: neither USERPROFILE nor HOME is set')
     const id = await $.session.id()
     await openSession($, id, await startRoot($, id))
-    startBeat($)
+    startTimers($)
     await beatSafely()
 
     await $.command.register({
@@ -96,24 +131,36 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'park' }, ($, e) => runPark($, e.args))
+  // Tras cada comando, la línea de estado (y la entrega, si la sesión está libre)
+  on('command.run', { command: 'park' }, async ($, e) => {
+    const answer = await runPark($, e.args)
+    void tryDeliver()
+    return answer
+  })
 
-  // El nombre de la sesión: el primer mensaje que escribe el dueño, si al arrancar no había
+  // Lo que manda el dueño: el nombre de la sesión, si al arrancar no había, y el destino del
+  // elemento que estaba en su caja
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)
-    if (sessionName === '' && !e.isMeta && e.command === undefined && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')) {
-      sessionName = nameOf(e.text)
-      if (sessionName !== '') await beatSafely()
+    if (!e.isMeta && e.command === undefined && OWNER_ORIGINS.has(e.origin.kind)) {
+      if (sessionName === '') {
+        sessionName = nameOf(e.text)
+        if (sessionName !== '') await beatSafely()
+      }
+      // Solo lo que entró: un mensaje rechazado no saca nada de la caja
+      if (result.drop === undefined) void serial(() => settleBox(e.text))
     }
     return result
   }).catch(($, e, next) => next(e))
 
+  // La entrega no se espera dentro de los hooks de turno: `$.prompt.submit` y `$.command.run`
+  // esperan a que la sesión quede libre, y el turno espera a sus hooks.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) applyTurn(onTurnStart(currentTurn()))
     const result = await next(e)
     if (e.agentId === undefined) {
       await beatSafely()
-      await tryDeliver()
+      void tryDeliver()
     }
     return result
   })
@@ -123,7 +170,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (e.agentId === undefined) {
       await beatSafely()
-      await tryDeliver()
+      void tryDeliver()
     }
     return result
   })
@@ -134,7 +181,7 @@ export const register: Register = (on, options) => {
     applyTurn(onStop(currentTurn(), e.background_tasks?.length ?? 0))
     const result = await next(e)
     await beatSafely()
-    await tryDeliver()
+    void tryDeliver()
     return result
   })
 
@@ -154,8 +201,7 @@ export const register: Register = (on, options) => {
           await store.append('cancel', item.id, {}, at)
         }
       }
-      beatTimer?.cancel()
-      beatTimer = undefined
+      stopTimers()
       closed = true
       await enqueue(() => saveRecord(0))
     }
@@ -166,7 +212,7 @@ export const register: Register = (on, options) => {
       if (newId !== oldId) {
         await openSession($, newId, e.reason === 'clear' ? root : await startRoot($, newId))
         applyTurn(initialTurn())
-        startBeat($)
+        startTimers($)
         await beatSafely()
       }
     }
@@ -229,9 +275,18 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
   sessionName = nameFromMessages(await $.session.messages().catch(() => []))
 }
 
-function startBeat ($: Engine): void {
-  beatTimer?.cancel()
+/** El latido, y la mirada a la pila cada `POLL_MS` mientras la sesión está libre. */
+function startTimers ($: Engine): void {
+  stopTimers()
   beatTimer = $.clock.every(BEAT_MS, () => { void beatSafely() })
+  pollTimer = $.clock.every(POLL_MS, () => { if (!busy) void tryDeliver() })
+}
+
+function stopTimers (): void {
+  beatTimer?.cancel()
+  beatTimer = undefined
+  pollTimer?.cancel()
+  pollTimer = undefined
 }
 
 /** Cada `BEAT_MS` y en cada cambio de estado: el registro de la sesión con la hora de ahora. */
@@ -271,9 +326,106 @@ function nameFromMessages (messages: { role: string; text: string; toolResults?:
   return first === undefined ? '' : nameOf(first.text)
 }
 
-/** La Tarea 9 entrega aquí el siguiente elemento a una sesión libre. */
-export async function tryDeliver (): Promise<void> {
-  // Aún no entrega nada
+/**
+ * Entrega el siguiente elemento que espera a esta sesión, si está libre, y pone al día la línea
+ * de estado. Una entrega a la vez; una llamada mientras otra espera su turno se une a esa, que
+ * leerá la pila al empezar. Nunca rechaza: un fallo va al registro de depuración y la siguiente
+ * vuelta lo reintenta.
+ */
+export function tryDeliver (): Promise<void> {
+  queued ??= serial(async () => {
+    queued = undefined
+    await deliverNext()
+  })
+  return queued
+}
+
+function serial (job: () => Promise<void>): Promise<void> {
+  const run = deliveries.then(job).catch(reportFailure)
+  deliveries = run
+  return run
+}
+
+function reportFailure (error: unknown): void {
+  try {
+    host?.debug(`park: ${error instanceof Error ? error.message : String(error)}`)
+  } catch {}
+}
+
+async function deliverNext (): Promise<void> {
+  if (closed || host === undefined) return
+  // El archivo manda: se relee justo antes de entregar
+  const { items } = await pile()
+  const item = pickDelivery(items, sessionId, currentTurn())
+  if (item === null) return showStatus(items)
+  const n = items.indexOf(item) + 1
+  if (settings.delivery === 'send') await send(item, n)
+  else await putInBox(item, n)
+  showStatus((await pile()).items)
+}
+
+/** Solo en una caja vacía: si el dueño tiene texto escrito, se le avisa una vez y se reintenta. */
+async function putInBox (item: Item, n: number): Promise<void> {
+  if (host === undefined) return
+  if ((await host.readBox()).text.trim() !== '') {
+    if (!warned.has(item.id)) {
+      warned.add(item.id)
+      host.toast(t(lang, 'toast.boxBusy', { n }))
+    }
+    return
+  }
+  // Si la caja no lo toma (un diálogo abierto, sin caja), sigue esperando
+  if (!(await host.fillBox(item.text)).isFilled) return
+  await store.append('in-box', item.id, { session: sessionId }, await host.now())
+  host.toast(t(lang, 'toast.inBox', { n }))
+}
+
+/**
+ * Como el dueño: un texto que empieza con `/` corre como comando y otro va como su mensaje. Si no
+ * entra, el elemento vuelve a pendiente en su lugar, así no se reintenta cada `POLL_MS`.
+ */
+async function send (item: Item, n: number): Promise<void> {
+  if (host === undefined) return
+  let reason: string | undefined
+  try {
+    const slash = SLASH_COMMAND.exec(item.text)
+    if (slash === null) reason = (await host.submit(item.text)).drop
+    else await host.runCommand(slash[1] ?? '', slash[2] ?? '')
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error)
+  }
+  const at = await host.now()
+  if (reason === undefined) {
+    await store.append('sent', item.id, { session: sessionId, text: item.text }, at)
+    host.toast(t(lang, 'toast.sent', { n }))
+  } else {
+    await store.append('cancel', item.id, {}, at)
+    host.toast(t(lang, 'toast.notDelivered', { n, reason }))
+  }
+}
+
+/**
+ * El dueño mandó `text`: el elemento que estaba en su caja queda enviado si conserva su primera
+ * línea, y si no, vuelve a la pila.
+ */
+async function settleBox (text: string): Promise<void> {
+  if (closed || host === undefined) return
+  const { items } = await pile()
+  const item = items.find(other => other.status === 'in-box' && other.target === sessionId)
+  if (item === undefined) return
+  const at = await host.now()
+  if (matchesParked(item.text, text)) await store.append('sent', item.id, { session: sessionId, text }, at)
+  else await store.append('back', item.id, {}, at)
+  showStatus((await pile()).items)
+}
+
+/** `count`: lo que hay en la pila del workspace; `waiting`: lo que espera a esta sesión. */
+function showStatus (items: Item[]): void {
+  const waiting = items.filter(item => item.status === 'waiting' && item.target === sessionId).length
+  const text: string = t(lang, 'statusLine', { count: items.length, waiting })
+  if (text === shownStatus) return
+  shownStatus = text
+  host?.status(text)
 }
 
 /**
@@ -281,8 +433,14 @@ export async function tryDeliver (): Promise<void> {
  * sesiones vivas según su latido.
  */
 export async function state ($: Engine): Promise<{ items: Item[]; sent: Item[] }> {
-  const { items, sent } = await snapshot($)
+  const { items, sent } = await snapshot(await $.clock.now())
   return { items, sent }
+}
+
+/** La pila como `state`, con el reloj de la sesión abierta (para lo que no tiene `$`). */
+async function pile (): Promise<{ items: Item[]; sent: Item[] }> {
+  if (host === undefined) throw new Error('park: no session is open')
+  return snapshot(await host.now())
 }
 
 /** El elemento con ese número: la posición en la lista, empezando en 1. */
@@ -290,8 +448,8 @@ export function itemByNumber (items: Item[], n: number): Item | undefined {
   return Number.isInteger(n) && n >= 1 ? items[n - 1] : undefined
 }
 
-async function snapshot ($: Engine) {
-  const [events, sessions, now] = await Promise.all([store.load(), store.loadSessions(), $.clock.now()])
+async function snapshot (now: number) {
+  const [events, sessions] = await Promise.all([store.load(), store.loadSessions()])
   const byId = new Map<string, SessionRecord>(sessions.map((record: SessionRecord) => [record.id, record]))
   const alive = (id: string) => {
     const record = byId.get(id)
@@ -353,7 +511,7 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
 
 /** Cada fila va a `$.ui.log`, que el modelo no lee; la respuesta solo dice cuántas. */
 async function list ($: Engine): Promise<{ text: string }> {
-  const { items, sessions } = await snapshot($)
+  const { items, sessions } = await snapshot(await $.clock.now())
   if (items.length === 0) {
     $.ui.log(t(lang, 'listEmpty'))
   } else {

@@ -36,6 +36,17 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const settings: Record<string, unknown> = {}
   // Lo que cambia entre pruebas: el id de la sesión (cambia con /clear), la raíz, su conversación y la superficie
   const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[] }
+  // La caja del chat y lo que la sesión recibe: lo escrito en la caja, los mensajes, los comandos, los avisos y la línea de estado
+  const box = { text: '' }
+  const fill: { isFilled: boolean; refusal?: 'dialog' } = { isFilled: true }
+  const submit: { drop?: string } = {}
+  const fills: string[] = []
+  const prompts: { text: string; origin: unknown }[] = []
+  const runs: { command: string; args: string; origin: unknown }[] = []
+  const toasts: string[] = []
+  const statuses: (string | undefined)[] = []
+  // Cuántas veces se leyó la carpeta de registros de la pila
+  const reads = { log: 0 }
 
   // El motor entrega a los hooks de fs la ruta ya resuelta, con `\` en Windows
   const key = (path: string) => path.split(BACKSLASH).join('/')
@@ -45,7 +56,27 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('session.root', () => ({ value: session.root }))
   on('session.surface', () => ({ value: session.surface as never }))
   on('session.messages', () => ({ value: session.messages }))
-  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('prompt.submit', ($, e) => {
+    prompts.push({ text: e.text, origin: e.origin })
+    if (submit.drop !== undefined) return { drop: submit.drop }
+    // Lo que manda el dueño sale de su caja
+    if (e.origin.kind !== 'plugin' && !e.isMeta) box.text = ''
+    return { text: e.text }
+  })
+  on('prompt.read', () => ({ value: { text: box.text, cursor: box.text.length } }))
+  on('prompt.fill', ($, e) => {
+    fills.push(e.text)
+    if (fill.isFilled) box.text = e.text
+    return { ...fill }
+  })
+  on('ui.toast', ($, e) => {
+    toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('ui.status', ($, e) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
   on('classic.Stop', ($, e) => ({}))
@@ -57,7 +88,10 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     commands.push(e)
     return { value: { command: e.name } }
   })
-  on('command.run', () => ({ text: 'no plugin answered' }))
+  on('command.run', ($, e) => {
+    runs.push({ command: e.command, args: e.args, origin: e.origin })
+    return { text: 'no plugin answered' }
+  })
   on('ui.log', ($, e) => {
     logs.push(e.text)
     return { value: undefined }
@@ -72,6 +106,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     return { value: undefined }
   })
   on('fs.list', ($, e) => {
+    if (key(e.path) === `${WS}/log`) reads.log++
     const prefix = `${key(e.path)}/`
     const names = new Set<string>()
     for (const file of files.keys()) if (file.startsWith(prefix)) names.add(file.slice(prefix.length).split('/')[0] ?? '')
@@ -81,8 +116,19 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record }
+  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, prompts, runs, toasts, statuses, reads }
 }
+type World = ReturnType<typeof world>
+
+/** Los eventos de otro escritor (la extensión), en el orden dado. */
+function writeExt (w: World, events: object[]) {
+  w.files.set(`${WS}/log/x-ext.jsonl`, events.map((data, n) => JSON.stringify({ v: 1, w: 'x-ext', n, at: 100 + n, ...data })).join('\n') + '\n')
+}
+/** Un `add` por texto y luego su `run` hacia la sesión: los elementos `x-ext:0`, `x-ext:1`… en espera. */
+const waitingFor = (texts: string[], target = 's1') => [
+  ...texts.map((text, i) => ({ type: 'add', id: `x-ext:${i}`, text })),
+  ...texts.map((_, i) => ({ type: 'run', id: `x-ext:${i}`, target }))
+]
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 const park = ($: Engine, args: string) => $.command.run({
@@ -499,4 +545,224 @@ test('R13: un session.start repetido de la misma sesión reusa la raíz guardada
   w.session.id = 's9'
   await start($)
   expect(w.files.has('C:/Users/tester/.park/ws/c-proyectos-otra/sessions/s9.json')).toBe(true)
+})
+
+// ── Entrega a la sesión (Tarea 9) ──────────────────────────────────────────────
+
+// Cada cuánto mira una sesión libre si le toca un elemento
+const POLL = 2_000
+const owner = ($: Engine, text: string, kind: 'composer' | 'sdk' = 'composer') => $.prompt.submit({ text, wait: false, origin: { kind } })
+
+test('un elemento en espera llega a la caja vacía tal cual (foco 1: varias líneas, emoji y comillas)', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const text = ['revisar "el webhook" de Stripe 🚀', `la ruta C:${BACKSLASH}tmp con 'comillas' y acentos á`, '\ttercera línea  '].join('\n')
+  writeExt(w, waitingFor([text]))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([text])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'in-box', id: 'x-ext:0', session: 's1' })])
+  expect(w.toasts).toEqual([t('en', 'toast.inBox', { n: 1 })])
+  // el modelo no lo lee: nada se envió como mensaje
+  expect(w.prompts).toEqual([])
+})
+
+test('con texto en la caja no la pisa y avisa una sola vez; con la caja vacía, entrega', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.box.text = 'lo que el dueño está escribiendo'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  expect(w.events()).toEqual([])
+  expect(w.toasts).toEqual([t('en', 'toast.boxBusy', { n: 1 })])
+  w.box.text = '  '
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('si la caja no toma el texto no queda en la caja y se reintenta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.fill.isFilled = false
+  w.fill.refusal = 'dialog'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.events()).toEqual([])
+  expect(w.toasts).toEqual([])
+  w.fill.isFilled = true
+  delete w.fill.refusal
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'in-box', id: 'x-ext:0' })])
+})
+
+test('con delivery send se envía como mensaje del dueño y queda enviado', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.prompts).toEqual([{ text: 'uno', origin: expect.objectContaining({ kind: 'plugin', asUser: true }) }])
+  expect(w.fills).toEqual([])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0', session: 's1', text: 'uno' })])
+  expect(w.toasts).toEqual([t('en', 'toast.sent', { n: 1 })])
+})
+
+test('con delivery send y un drop no queda enviado, avisa, vuelve a pendiente y no se reintenta', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  w.submit.drop = 'a hook said no'
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'cancel', id: 'x-ext:0' })])
+  expect(w.toasts).toEqual([t('en', 'toast.notDelivered', { n: 1, reason: 'a hook said no' })])
+  await w.clock.advance(POLL)
+  expect(w.prompts).toHaveLength(1)
+})
+
+test('con delivery send un texto que empieza con / corre como comando', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['/compact keep the tests\nand the plan']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.runs).toEqual([{ command: 'compact', args: 'keep the tests\nand the plan', origin: expect.objectContaining({ kind: 'plugin' }) }])
+  expect(w.prompts).toEqual([])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0', text: '/compact keep the tests\nand the plan' })])
+})
+
+test('con la sesión ocupada no entrega; al terminar el turno normal, sí, con Stop antes o después de turn.complete', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno', 'dos']))
+  await start($)
+  await turnStart($)
+  await w.clock.settle()
+  // ocupada, ni siquiera mira la pila
+  const reads = w.reads.log
+  await w.clock.advance(POLL)
+  expect(w.reads.log).toBe(reads)
+  expect(w.fills).toEqual([])
+  // sin esperar a la siguiente vuelta: entrega el hook que cierra el turno (R17: el turno es normal con su Stop)
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual([])
+  await stop($, { background_tasks: [] })
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+  // el dueño lo manda y empieza otro turno; ahora el Stop llega antes
+  await owner($, 'uno')
+  await turnStart($)
+  await w.clock.settle()
+  await stop($, { background_tasks: [] })
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno', 'dos'])
+})
+
+test('con trabajo en segundo plano no entrega; tras un now del elemento, sí; la línea de estado lo cuenta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await stop($, { background_tasks: [workflow] })
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  expect(w.statuses.at(-1)).toBe(t('en', 'statusLine', { count: 1, waiting: 1 }))
+  writeExt(w, [...waitingFor(['uno']), { type: 'now', id: 'x-ext:0' }])
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.statuses.at(-1)).toBe(t('en', 'statusLine', { count: 1, waiting: 0 }))
+})
+
+test('lo que el dueño manda conservando la primera línea deja el elemento enviado; un mensaje que no es suyo, no', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['revisar logs\ncon detalle']))
+  await start($)
+  await w.clock.advance(POLL)
+  await $.prompt.submit({ text: 'aviso', isMeta: true, wait: false, origin: { kind: 'task-notification' } })
+  await $.prompt.submit({ text: 'otra cosa', wait: false, origin: { kind: 'plugin', name: 'otro' } })
+  await w.clock.settle()
+  expect(w.events().map(e => e.type)).toEqual(['in-box'])
+  await owner($, 'revisar logs, y además el webhook')
+  await w.clock.settle()
+  expect(w.events()).toEqual([
+    expect.objectContaining({ type: 'in-box', id: 'x-ext:0' }),
+    expect.objectContaining({ type: 'sent', id: 'x-ext:0', session: 's1', text: 'revisar logs, y además el webhook' })
+  ])
+})
+
+test('si el dueño manda otro texto (también desde VS Code, origin sdk) el elemento vuelve a la pila', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['revisar logs']))
+  await start($)
+  await w.clock.advance(POLL)
+  await owner($, 'otra cosa', 'sdk')
+  await w.clock.settle()
+  expect(w.events()).toEqual([
+    expect.objectContaining({ type: 'in-box', id: 'x-ext:0' }),
+    expect.objectContaining({ type: 'back', id: 'x-ext:0' })
+  ])
+  await park($, 'list')
+  expect(lastRows(w.logs)).toEqual([row('en', 1, 'revisar logs', t('en', 'status.pending'))])
+})
+
+test('un mensaje del dueño que no entra (drop) deja el elemento en la caja', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['revisar logs']))
+  await start($)
+  await w.clock.advance(POLL)
+  w.submit.drop = 'blocked'
+  await owner($, 'otra cosa')
+  await w.clock.settle()
+  expect(w.events().map(e => e.type)).toEqual(['in-box'])
+})
+
+test('con dos en espera solo se entrega el primero; el segundo, después de que el primero queda enviado', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno', 'dos']))
+  await start($)
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  await owner($, 'uno')
+  await w.clock.settle()
+  expect(w.events().map(e => `${e.type} ${e.id}`)).toEqual(['in-box x-ext:0', 'sent x-ext:0'])
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno', 'dos'])
+  expect(w.toasts).toEqual([t('en', 'toast.inBox', { n: 1 }), t('en', 'toast.inBox', { n: 1 })])
+})
+
+test('la línea de estado se pone al día tras un /park, también con la sesión ocupada', { options: { language: 'es' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turnStart($)
+  await park($, 'uno')
+  await w.clock.settle()
+  expect(w.statuses.at(-1)).toBe(t('es', 'statusLine', { count: 1, waiting: 0 }))
+  await park($, 'dos')
+  await w.clock.settle()
+  expect(w.statuses.at(-1)).toBe(t('es', 'statusLine', { count: 2, waiting: 0 }))
+})
+
+test('la línea de estado se fija solo cuando cambia', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 })])
+  await park($, 'uno')
+  await w.clock.advance(POLL)
+  expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 }), t('en', 'statusLine', { count: 1, waiting: 0 })])
+})
+
+test('al cerrar la sesión deja de mirar la pila', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  const before = w.reads.log
+  await w.clock.advance(POLL)
+  expect(w.reads.log).toBeGreaterThan(before)
+  await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } })
+  const closed = w.reads.log
+  await w.clock.advance(10_000)
+  expect(w.reads.log).toBe(closed)
 })
