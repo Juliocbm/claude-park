@@ -1,0 +1,13 @@
+{
+  "name": "claude-park",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test:node": "node --test \"plugins/park/test/*.test.js\"",
+    "test:mod": "claude plugin test ./plugins/park",
+    "validate": "claude plugin validate . && claude plugin validate ./plugins/park"
+  }
+}
