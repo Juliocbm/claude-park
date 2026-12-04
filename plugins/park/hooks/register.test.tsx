@@ -21,10 +21,15 @@ type Lang = 'en' | 'es'
  * las variables de entorno, los ajustes, los archivos, el registro de comandos y
  * las líneas de `ui.log`.
  */
-function world (on: On, env: Record<string, string> = {}) {
+function world (on: On, env: Record<string, string> = {}, store: Record<string, unknown> | 'fails' = {}) {
   const clock = mock.clock(on, { now: 1_000 })
   mock.env(on, { USERPROFILE: HOME, ...env })
-  mock.store(on)
+  if (store === 'fails') {
+    on('store.get', () => ({ deny: 'store down' }))
+    on('store.set', () => ({ deny: 'store down' }))
+  } else {
+    mock.store(on, store)
+  }
   const files = new Map<string, string>()
   const logs: string[] = []
   const commands: { name: string; description: string; argumentHint?: string; immediate?: true }[] = []
@@ -400,7 +405,7 @@ test('las session_crons no cuentan como segundo plano', async ($, on) => {
   expect(w.record().state).toBe('idle')
 })
 
-test('session.end devuelve a la pila lo que esperaba a esta sesión y deja beat 0', async ($, on) => {
+test('session.end cancela lo que esperaba a esta sesión (waiting e in-box) y deja beat 0; sigue pendiente si la sesión vuelve a latir', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   const ext = (n: number, at: number, data: object) => JSON.stringify({ v: 1, w: 'x-ext', n, at, ...data })
   w.files.set(`${WS}/log/x-ext.jsonl`, [
@@ -412,16 +417,57 @@ test('session.end devuelve a la pila lo que esperaba a esta sesión y deja beat 
     ext(5, 600, { type: 'in-box', id: 'x-ext:1', session: 's1' }),
     ext(6, 700, { type: 'run', id: 'x-ext:2', target: 's2' })
   ].join('\n') + '\n')
+  // s2 está viva: lo que espera a otra sesión no se toca
+  w.files.set(`${WS}/sessions/s2.json`, JSON.stringify({
+    v: 1, id: 's2', slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name: 'Otra',
+    account: 'default', surface: 'vscode', state: 'idle', beat: 1_000
+  }))
   await start($)
   await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } })
   expect(w.events()).toEqual([
-    expect.objectContaining({ type: 'back', id: 'x-ext:0' }),
-    expect.objectContaining({ type: 'back', id: 'x-ext:1' })
+    expect.objectContaining({ type: 'cancel', id: 'x-ext:0' }),
+    expect.objectContaining({ type: 'cancel', id: 'x-ext:1' })
   ])
   expect(w.record().beat).toBe(0)
   // sin latidos después del cierre
   await w.clock.advance(10_000)
   expect(w.record().beat).toBe(0)
+  // el mismo id vuelve a latir (reinicio, R13): lo cancelado sigue pendiente y lo de s2, esperando
+  await start($)
+  await park($, 'list')
+  expect(lastRows(w.logs)).toEqual([
+    row('en', 1, 'uno', t('en', 'status.pending')),
+    row('en', 2, 'dos', t('en', 'status.pending')),
+    row('en', 3, 'tres', t('en', 'status.waiting', { session: 'Otra', reason: t('en', 'reason.turn') }))
+  ])
+})
+
+test('un turn.complete de un subagente no cambia el estado de la sesión', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turnStart($)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer', agentId: 'a1' })
+  expect(w.record().state).toBe('busy')
+})
+
+test('R16: tras un /resume en el mismo proceso la sesión sigue con el id nuevo y su raíz guardada', async ($, on) => {
+  // la sesión a la que se vuelve ya había arrancado antes en otra raíz
+  const w = world(on, {}, { 'root:s7': 'c:/proyectos/vieja' })
+  await start($)
+  w.session.id = 's7'
+  w.session.root = String.raw`C:\Proyectos\Nueva`
+  await $.session.end({ reason: 'resume', sessionId: 's1', resume: { id: 's7' } })
+  expect(w.record('s1')).toMatchObject({ id: 's1', beat: 0 })
+  expect(JSON.parse(w.files.get('C:/Users/tester/.park/ws/c-proyectos-vieja/sessions/s7.json') ?? 'null')).toMatchObject({ id: 's7', state: 'idle', beat: 1_000 })
+  await w.clock.advance(5_000)
+  expect(JSON.parse(w.files.get('C:/Users/tester/.park/ws/c-proyectos-vieja/sessions/s7.json') ?? 'null').beat).toBe(6_000)
+})
+
+test('si falla $.store, /park se registra igual y la raíz sale de la sesión', async ($, on) => {
+  const w = world(on, {}, 'fails')
+  await start($)
+  expect(w.commands).toHaveLength(1)
+  expect(w.record()).toMatchObject({ id: 's1', root: 'c:/proyectos/demo' })
 })
 
 test('R12: tras /clear la sesión vieja se cierra y sigue una nueva con su registro y su escritor', async ($, on) => {

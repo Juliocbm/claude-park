@@ -11,6 +11,7 @@ import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive } from '../src/core/sessions.js'
 import { createStore } from '../src/core/store.js'
+import { initialTurn, onStop, onTurnComplete, onTurnStart, type TurnState } from '../src/core/turn.js'
 import { resolveLanguage, t, type Lang } from '../src/core/i18n.js'
 import { normalizeRoot, workspaceSlug } from '../src/core/workspace.js'
 
@@ -42,7 +43,14 @@ export let account = 'default'
 // Estado de la sesión, que fijan los hooks de turno (la Tarea 9 decide con ellos cuándo entregar)
 export let busy = false
 export let background = 0
-export let lastTurnNormal = false
+export let lastTurnNormal = true
+
+function applyTurn (turn: TurnState): void {
+  busy = turn.busy
+  background = turn.background
+  lastTurnNormal = turn.lastTurnNormal
+}
+const currentTurn = (): TurnState => ({ busy, background, lastTurnNormal })
 
 // Lo que `writeBeat` necesita de la sesión abierta. El motor no deja guardar `$` en una variable
 // (como con `fs` en el almacén): se guardan cierres que lo llaman.
@@ -101,7 +109,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) busy = true
+    if (e.agentId === undefined) applyTurn(onTurnStart(currentTurn()))
     const result = await next(e)
     if (e.agentId === undefined) {
       await beatSafely()
@@ -111,10 +119,7 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      busy = false
-      lastTurnNormal = e.reason === 'answer'
-    }
+    if (e.agentId === undefined) applyTurn(onTurnComplete(currentTurn(), e.reason))
     const result = await next(e)
     if (e.agentId === undefined) {
       await beatSafely()
@@ -126,7 +131,7 @@ export const register: Register = (on, options) => {
   // Las tareas en segundo plano: las `session_crons` no cuentan. Su orden con `turn.complete` no
   // está documentado, así que ninguno de los dos hooks depende del otro.
   on('classic.Stop', async ($, e, next) => {
-    background = e.background_tasks?.length ?? 0
+    applyTurn(onStop(currentTurn(), e.background_tasks?.length ?? 0))
     const result = await next(e)
     await beatSafely()
     await tryDeliver()
@@ -136,12 +141,17 @@ export const register: Register = (on, options) => {
   // Al cerrar: lo que esperaba a esta sesión vuelve a la pila y el último latido lleva `beat: 0`.
   // Tras un `/clear` el id cambia sin `session.start`: la sesión sigue como una nueva (R12).
   on('session.end', async ($, e, next) => {
-    if (store !== undefined && sessionId !== '') {
-      const { items } = await state($)
+    // Sin sesión abierta (session.start falló) no hay nada que cerrar ni que abrir
+    const closing = store !== undefined && sessionId !== ''
+    const oldId = sessionId
+    if (closing) {
+      // Con los estados crudos (la sesión que cierra aún figura viva) y sin depender de su latido:
+      // `cancel` acepta waiting e in-box y deja el elemento en su lugar (R14)
+      const { items } = reduce(await store.load(), () => true)
       const at = await $.clock.now()
       for (const item of items) {
-        if (item.target === sessionId && (item.status === 'waiting' || item.status === 'in-box')) {
-          await store.append('back', item.id, {}, at)
+        if (item.target === oldId && (item.status === 'waiting' || item.status === 'in-box')) {
+          await store.append('cancel', item.id, {}, at)
         }
       }
       beatTimer?.cancel()
@@ -150,10 +160,12 @@ export const register: Register = (on, options) => {
       await enqueue(() => saveRecord(0))
     }
     const result = await next(e)
-    if (e.reason === 'clear') {
+    if (closing) {
+      // Tras un /clear o un /resume el id cambia sin `session.start`: sigue como una sesión nueva (R12, R16)
       const newId = await $.session.id()
-      if (newId !== sessionId) {
-        await openSession($, newId, root)
+      if (newId !== oldId) {
+        await openSession($, newId, e.reason === 'clear' ? root : await startRoot($, newId))
+        applyTurn(initialTurn())
         startBeat($)
         await beatSafely()
       }
@@ -185,7 +197,8 @@ export const register: Register = (on, options) => {
  * reactivar el mod) vuelve a la misma pila aunque la sesión ya se haya movido.
  */
 async function startRoot ($: Engine, id: string): Promise<string> {
-  const stored = await $.store.get(`root:${id}`)
+  // El almacén del mod es una ayuda: si falla, la raíz sale de la sesión y `/park` se registra igual
+  const stored = await $.store.get(`root:${id}`).catch(() => undefined)
   if (typeof stored === 'string' && stored !== '') return stored
   // `platform` dice 'windows' (SessionInfo), no 'win32'
   const isWindows = (await $.session.info()).platform === 'windows'
@@ -194,7 +207,7 @@ async function startRoot ($: Engine, id: string): Promise<string> {
 
 /** Deja la sesión `id` abierta sobre la pila `startRoot`: su escritor, su nombre y su registro. */
 async function openSession ($: Engine, id: string, startRoot: string): Promise<void> {
-  await $.store.set(`root:${id}`, startRoot)
+  await $.store.set(`root:${id}`, startRoot).catch(() => undefined)
   sessionId = id
   root = startRoot
   slug = workspaceSlug(root)
