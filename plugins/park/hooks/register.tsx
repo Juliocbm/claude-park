@@ -9,14 +9,19 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
-import { accountLabel, isAlive } from '../src/core/sessions.js'
+import { accountLabel, BEAT_MS, isAlive } from '../src/core/sessions.js'
 import { createStore } from '../src/core/store.js'
 import { resolveLanguage, t, type Lang } from '../src/core/i18n.js'
 import { normalizeRoot, workspaceSlug } from '../src/core/workspace.js'
 
 type Engine = EngineInterface
 type Store = ReturnType<typeof createStore>
-type SessionRecord = { id: string; name: string; state: 'busy' | 'background' | 'idle'; beat: number }
+type SessionState = 'busy' | 'background' | 'idle'
+type SessionRecord = { id: string; name: string; state: SessionState; beat: number }
+// La longitud máxima del nombre de la sesión, que sale del primer mensaje del dueño
+const NAME_MAX = 40
+// Un mensaje que no escribió el dueño: el registro de un comando o un recordatorio del sistema
+const NOT_OWNER_TEXT = /^<(?:command-|local-command|system-reminder)/
 
 // El registro que deja `/park` en la conversación, que el modelo lee en su siguiente petición
 const RECORD = /<command-name>\/(?:[\w-]+:)?park<\/command-name>/
@@ -34,6 +39,22 @@ export let store: Store
 // Nombre de la sesión: lo llena la Tarea 8 (primera línea del primer mensaje del dueño)
 export let sessionName = ''
 export let account = 'default'
+// Estado de la sesión, que fijan los hooks de turno (la Tarea 9 decide con ellos cuándo entregar)
+export let busy = false
+export let background = 0
+export let lastTurnNormal = false
+
+// Lo que `writeBeat` necesita de la sesión abierta. El motor no deja guardar `$` en una variable
+// (como con `fs` en el almacén): se guardan cierres que lo llaman.
+let host: { now: () => Promise<number>; configDir: () => Promise<string | undefined>; surface: () => Promise<string | null> } | undefined
+let home = ''
+let root = ''
+let slug = ''
+let beatTimer: { cancel: () => void } | undefined
+// Después de `session.end` no se escribe otro latido: el último lleva `beat: 0`
+let closed = true
+// Las escrituras del registro de la sesión van una tras otra, y el cierre es la última
+let writes: Promise<void> = Promise.resolve()
 
 export const register: Register = (on, options) => {
   settings = {
@@ -46,26 +67,17 @@ export const register: Register = (on, options) => {
     const claudeLanguage = await $.settings.read({ key: 'language' }).catch(() => undefined)
     lang = resolveLanguage(settings.language, [typeof claudeLanguage === 'string' ? claudeLanguage : undefined, systemLocale()])
 
-    sessionId = await $.session.id()
-    account = accountLabel(await $.env.get('CLAUDE_CONFIG_DIR'))
-    // La raíz donde arrancó la sesión, una sola vez: la sesión no cambia de pila a media tarea.
-    // `platform` dice 'windows' (SessionInfo), no 'win32'
-    const isWindows = (await $.session.info()).platform === 'windows'
-    const root = normalizeRoot(await $.session.root(), isWindows)
-    const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
-    if (home === undefined) throw new Error('park: neither USERPROFILE nor HOME is set')
-    store = createStore({
-      fs: {
-        read: (path: string) => $.fs.read(path),
-        write: (path: string, text: string) => $.fs.write(path, text),
-        list: (path: string) => $.fs.list(path),
-        exists: (path: string) => $.fs.exists(path)
-      },
-      base: `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.park`,
-      slug: workspaceSlug(root),
-      writer: `s-${sessionId}`,
-      root
-    })
+    host = {
+      now: () => $.clock.now(),
+      configDir: () => $.env.get('CLAUDE_CONFIG_DIR'),
+      surface: () => $.session.surface()
+    }
+    home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? ''
+    if (home === '') throw new Error('park: neither USERPROFILE nor HOME is set')
+    const id = await $.session.id()
+    await openSession($, id, await startRoot($, id))
+    startBeat($)
+    await beatSafely()
 
     await $.command.register({
       name: 'park',
@@ -77,6 +89,77 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'park' }, ($, e) => runPark($, e.args))
+
+  // El nombre de la sesión: el primer mensaje que escribe el dueño, si al arrancar no había
+  on('prompt.submit', async ($, e, next) => {
+    const result = await next(e)
+    if (sessionName === '' && !e.isMeta && e.command === undefined && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')) {
+      sessionName = nameOf(e.text)
+      if (sessionName !== '') await beatSafely()
+    }
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) busy = true
+    const result = await next(e)
+    if (e.agentId === undefined) {
+      await beatSafely()
+      await tryDeliver()
+    }
+    return result
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      busy = false
+      lastTurnNormal = e.reason === 'answer'
+    }
+    const result = await next(e)
+    if (e.agentId === undefined) {
+      await beatSafely()
+      await tryDeliver()
+    }
+    return result
+  })
+
+  // Las tareas en segundo plano: las `session_crons` no cuentan. Su orden con `turn.complete` no
+  // está documentado, así que ninguno de los dos hooks depende del otro.
+  on('classic.Stop', async ($, e, next) => {
+    background = e.background_tasks?.length ?? 0
+    const result = await next(e)
+    await beatSafely()
+    await tryDeliver()
+    return result
+  })
+
+  // Al cerrar: lo que esperaba a esta sesión vuelve a la pila y el último latido lleva `beat: 0`.
+  // Tras un `/clear` el id cambia sin `session.start`: la sesión sigue como una nueva (R12).
+  on('session.end', async ($, e, next) => {
+    if (store !== undefined && sessionId !== '') {
+      const { items } = await state($)
+      const at = await $.clock.now()
+      for (const item of items) {
+        if (item.target === sessionId && (item.status === 'waiting' || item.status === 'in-box')) {
+          await store.append('back', item.id, {}, at)
+        }
+      }
+      beatTimer?.cancel()
+      beatTimer = undefined
+      closed = true
+      await enqueue(() => saveRecord(0))
+    }
+    const result = await next(e)
+    if (e.reason === 'clear') {
+      const newId = await $.session.id()
+      if (newId !== sessionId) {
+        await openSession($, newId, root)
+        startBeat($)
+        await beatSafely()
+      }
+    }
+    return result
+  }).catch(($, e, next) => next(e))
 
   // El registro del comando le mostraría a Claude lo aparcado: se deja el comando y se
   // quitan sus argumentos. Si algo falla, el registro sigue tal cual.
@@ -94,6 +177,90 @@ export const register: Register = (on, options) => {
     }
     return next({ ...e, message })
   }).catch(($, e, next) => next(e))
+}
+
+/**
+ * La raíz con que arrancó la sesión, una sola vez: la sesión no cambia de pila a media tarea.
+ * Se guarda por id de sesión (R13), así un `session.start` repetido (recarga en caliente,
+ * reactivar el mod) vuelve a la misma pila aunque la sesión ya se haya movido.
+ */
+async function startRoot ($: Engine, id: string): Promise<string> {
+  const stored = await $.store.get(`root:${id}`)
+  if (typeof stored === 'string' && stored !== '') return stored
+  // `platform` dice 'windows' (SessionInfo), no 'win32'
+  const isWindows = (await $.session.info()).platform === 'windows'
+  return normalizeRoot(await $.session.root(), isWindows)
+}
+
+/** Deja la sesión `id` abierta sobre la pila `startRoot`: su escritor, su nombre y su registro. */
+async function openSession ($: Engine, id: string, startRoot: string): Promise<void> {
+  await $.store.set(`root:${id}`, startRoot)
+  sessionId = id
+  root = startRoot
+  slug = workspaceSlug(root)
+  closed = false
+  store = createStore({
+    fs: {
+      read: (path: string) => $.fs.read(path),
+      write: (path: string, text: string) => $.fs.write(path, text),
+      list: (path: string) => $.fs.list(path),
+      exists: (path: string) => $.fs.exists(path)
+    },
+    base: `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.park`,
+    slug,
+    writer: `s-${id}`,
+    root
+  })
+  account = accountLabel(await $.env.get('CLAUDE_CONFIG_DIR'))
+  // Si todavía no se puede leer la conversación, el nombre sale del primer `prompt.submit`
+  sessionName = nameFromMessages(await $.session.messages().catch(() => []))
+}
+
+function startBeat ($: Engine): void {
+  beatTimer?.cancel()
+  beatTimer = $.clock.every(BEAT_MS, () => { void beatSafely() })
+}
+
+/** Cada `BEAT_MS` y en cada cambio de estado: el registro de la sesión con la hora de ahora. */
+export function writeBeat (): Promise<void> {
+  return enqueue(async () => {
+    if (!closed && host !== undefined) await saveRecord(await host.now())
+  })
+}
+
+/** El latido no debe romper un turno ni un hook: si falla, el siguiente lo reintenta. */
+async function beatSafely (): Promise<void> {
+  await writeBeat().catch(() => undefined)
+}
+
+function enqueue (job: () => Promise<void>): Promise<void> {
+  const run = writes.then(job)
+  writes = run.catch(() => undefined)
+  return run
+}
+
+async function saveRecord (beat: number): Promise<void> {
+  if (host === undefined) return
+  const sessionState: SessionState = busy ? 'busy' : background > 0 ? 'background' : 'idle'
+  account = accountLabel(await host.configDir())
+  const surface = (await host.surface()) ?? 'terminal'
+  await store.saveSession({ v: 1, id: sessionId, slug, root, name: sessionName, account, surface, state: sessionState, beat })
+}
+
+/** La primera línea, hasta 40 caracteres, del texto. */
+function nameOf (text: string): string {
+  return [...(text.trim().split(/\r?\n/)[0] ?? '').trim()].slice(0, NAME_MAX).join('')
+}
+
+/** Del primer mensaje que escribió el dueño: ni una respuesta de herramienta ni el registro de un comando. */
+function nameFromMessages (messages: { role: string; text: string; toolResults?: unknown[] }[]): string {
+  const first = messages.find(m => m.role === 'user' && (m.toolResults?.length ?? 0) === 0 && m.text.trim() !== '' && !NOT_OWNER_TEXT.test(m.text.trim()))
+  return first === undefined ? '' : nameOf(first.text)
+}
+
+/** La Tarea 9 entrega aquí el siguiente elemento a una sesión libre. */
+export async function tryDeliver (): Promise<void> {
+  // Aún no entrega nada
 }
 
 /**

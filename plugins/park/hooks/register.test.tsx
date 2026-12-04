@@ -21,20 +21,30 @@ type Lang = 'en' | 'es'
  * las variables de entorno, los ajustes, los archivos, el registro de comandos y
  * las líneas de `ui.log`.
  */
-function world (on: On) {
+function world (on: On, env: Record<string, string> = {}) {
   const clock = mock.clock(on, { now: 1_000 })
-  mock.env(on, { USERPROFILE: HOME })
+  mock.env(on, { USERPROFILE: HOME, ...env })
+  mock.store(on)
   const files = new Map<string, string>()
   const logs: string[] = []
   const commands: { name: string; description: string; argumentHint?: string; immediate?: true }[] = []
   const settings: Record<string, unknown> = {}
+  // Lo que cambia entre pruebas: el id de la sesión (cambia con /clear), la raíz, su conversación y la superficie
+  const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[] }
 
   // El motor entrega a los hooks de fs la ruta ya resuelta, con `\` en Windows
   const key = (path: string) => path.split(BACKSLASH).join('/')
   const isDir = (path: string) => [...files.keys()].some(file => file.startsWith(`${path}/`))
 
-  on('session.id', () => ({ value: 's1' }))
-  on('session.root', () => ({ value: ROOT }))
+  on('session.id', () => ({ value: session.id }))
+  on('session.root', () => ({ value: session.root }))
+  on('session.surface', () => ({ value: session.surface as never }))
+  on('session.messages', () => ({ value: session.messages }))
+  on('prompt.submit', ($, e) => ({ text: e.text }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.complete', ($, e) => ({ text: e.answer }))
+  on('classic.Stop', ($, e) => ({}))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' as const } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('settings.read', () => ({ value: settings }))
@@ -65,7 +75,8 @@ function world (on: On) {
   })
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
-  return { clock, files, logs, commands, settings, events }
+  const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
+  return { clock, files, logs, commands, settings, session, events, record }
 }
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
@@ -295,4 +306,151 @@ test('session.append borra los argumentos de /park y no toca los de otro comando
 
   const other = storedText(await $.session.append(commandRecord('after', 'revisar logs')))
   expect(other).toContain('<command-args>revisar logs</command-args>')
+})
+
+const turnStart = ($: Engine, agentId?: string) => $.turn.start({ text: 'work', turnId: 't1', agentId })
+const turnComplete = ($: Engine, reason: 'answer' | 'aborted' = 'answer') =>
+  $.turn.complete({ answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId: 't1', reason })
+const stop = ($: Engine, extra: { background_tasks?: object[]; session_crons?: object[] }) =>
+  $.classic.Stop({ session_id: 's1', transcript_path: '', cwd: ROOT, hook_event_name: 'Stop', stop_hook_active: false, ...extra } as never)
+const workflow = { id: 't', type: 'workflow', status: 'running', description: '' }
+
+test('al arrancar escribe el registro de la sesión en idle, con cuenta y superficie', async ($, on) => {
+  const w = world(on)
+  await start($)
+  expect(w.record()).toEqual({
+    v: 1, id: 's1', slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name: '', account: 'default',
+    surface: 'terminal', state: 'idle', beat: 1_000
+  })
+})
+
+test('la superficie nula queda como terminal y la cuenta sale de CLAUDE_CONFIG_DIR', async ($, on) => {
+  const w = world(on, { CLAUDE_CONFIG_DIR: String.raw`C:\Users\tester\.claude-cuenta3` })
+  w.session.surface = null
+  await start($)
+  expect(w.record()).toMatchObject({ surface: 'terminal', account: '.claude-cuenta3' })
+  w.session.surface = 'vscode'
+  await w.clock.advance(5_000)
+  expect(w.record()).toMatchObject({ surface: 'vscode' })
+})
+
+test('el nombre sale de la primera línea, hasta 40 caracteres, del primer mensaje del dueño', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [
+    { role: 'user', text: '<command-name>/park</command-name>', toolUses: [] },
+    { role: 'user', text: `${'x'.repeat(50)}\nsegunda línea`, toolUses: [] },
+    { role: 'user', text: 'otro', toolUses: [] }
+  ]
+  await start($)
+  expect(w.record().name).toBe('x'.repeat(40))
+})
+
+test('sin mensajes al arrancar, el nombre sale del primer prompt del dueño y no de un mensaje del sistema', async ($, on) => {
+  const w = world(on)
+  await start($)
+  expect(w.record().name).toBe('')
+  await $.prompt.submit({ text: 'aviso', isMeta: true, wait: false, origin: { kind: 'task-notification' } })
+  expect(w.record().name).toBe('')
+  await $.prompt.submit({ text: 'arreglar el login\ny luego el logout', wait: false, origin: { kind: 'composer' } })
+  expect(w.record().name).toBe('arreglar el login')
+  await $.prompt.submit({ text: 'otro', wait: false, origin: { kind: 'composer' } })
+  expect(w.record().name).toBe('arreglar el login')
+})
+
+test('el latido se escribe cada BEAT_MS', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await w.clock.advance(5_000)
+  expect(w.record().beat).toBe(6_000)
+  await w.clock.advance(5_000)
+  expect(w.record().beat).toBe(11_000)
+})
+
+test('turn.start del lazo principal pone busy; el de un subagente no', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turnStart($, 'a1')
+  expect(w.record().state).toBe('idle')
+  await turnStart($)
+  expect(w.record().state).toBe('busy')
+  await turnComplete($)
+  expect(w.record().state).toBe('idle')
+})
+
+test('classic.Stop con tareas en segundo plano y turn.complete: background, en cualquier orden', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turnStart($)
+  await stop($, { background_tasks: [workflow] })
+  await turnComplete($)
+  expect(w.record().state).toBe('background')
+  await stop($, { background_tasks: [] })
+  expect(w.record().state).toBe('idle')
+  // al revés: turn.complete antes del Stop
+  await turnStart($)
+  await turnComplete($)
+  await stop($, { background_tasks: [workflow] })
+  expect(w.record().state).toBe('background')
+})
+
+test('las session_crons no cuentan como segundo plano', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await stop($, { session_crons: [{ id: 'c1' }], background_tasks: [] })
+  expect(w.record().state).toBe('idle')
+})
+
+test('session.end devuelve a la pila lo que esperaba a esta sesión y deja beat 0', async ($, on) => {
+  const w = world(on)
+  const ext = (n: number, at: number, data: object) => JSON.stringify({ v: 1, w: 'x-ext', n, at, ...data })
+  w.files.set(`${WS}/log/x-ext.jsonl`, [
+    ext(0, 100, { type: 'add', id: 'x-ext:0', text: 'uno' }),
+    ext(1, 200, { type: 'add', id: 'x-ext:1', text: 'dos' }),
+    ext(2, 300, { type: 'add', id: 'x-ext:2', text: 'tres' }),
+    ext(3, 400, { type: 'run', id: 'x-ext:0', target: 's1' }),
+    ext(4, 500, { type: 'run', id: 'x-ext:1', target: 's1' }),
+    ext(5, 600, { type: 'in-box', id: 'x-ext:1', session: 's1' }),
+    ext(6, 700, { type: 'run', id: 'x-ext:2', target: 's2' })
+  ].join('\n') + '\n')
+  await start($)
+  await $.session.end({ reason: 'other', sessionId: 's1', resume: { id: 's1' } })
+  expect(w.events()).toEqual([
+    expect.objectContaining({ type: 'back', id: 'x-ext:0' }),
+    expect.objectContaining({ type: 'back', id: 'x-ext:1' })
+  ])
+  expect(w.record().beat).toBe(0)
+  // sin latidos después del cierre
+  await w.clock.advance(10_000)
+  expect(w.record().beat).toBe(0)
+})
+
+test('R12: tras /clear la sesión vieja se cierra y sigue una nueva con su registro y su escritor', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'primera conversación', toolUses: [] }]
+  await start($)
+  expect(w.record().name).toBe('primera conversación')
+  w.session.id = 's2'
+  w.session.messages = []
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  expect(w.record('s1')).toMatchObject({ id: 's1', beat: 0, name: 'primera conversación' })
+  expect(w.record('s2')).toMatchObject({ id: 's2', state: 'idle', name: '', beat: 1_000 })
+  await park($, 'otra')
+  expect(w.files.get(`${WS}/log/s-s2.jsonl`)).toContain('"related":{"session":"s2","name":"","account":"default"}')
+  // el latido de la nueva sesión sigue y el de la vieja no
+  await w.clock.advance(5_000)
+  expect(w.record('s2').beat).toBe(6_000)
+  expect(w.record('s1').beat).toBe(0)
+})
+
+test('R13: un session.start repetido de la misma sesión reusa la raíz guardada; otra sesión guarda la suya', async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.session.root = String.raw`C:\Proyectos\Otra`
+  await start($)
+  expect(w.files.has(`${WS}/sessions/s1.json`)).toBe(true)
+  expect(w.files.has('C:/Users/tester/.park/ws/c-proyectos-otra/sessions/s1.json')).toBe(false)
+  // una sesión con otro id arranca en la raíz de ahora
+  w.session.id = 's9'
+  await start($)
+  expect(w.files.has('C:/Users/tester/.park/ws/c-proyectos-otra/sessions/s9.json')).toBe(true)
 })
