@@ -559,7 +559,7 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
     case 'now':
       // Solo un elemento que espera: `now` no hace nada sobre otro estado
       if (item.status !== 'waiting' || !(await commit('now', item.id, {}, n, other => other.status === 'waiting'))) return { text: t(lang, 'notFound', { n }) }
-      await tryDeliver()
+      // Sin esperar la entrega: dentro de este hook, enviar el mensaje esperaría al turno que el hook retiene
       return { text: t(lang, 'nowSet', { n }) }
     case 'cancel':
       if (!(item.status === 'waiting' || item.status === 'in-box') || !(await commit('cancel', item.id, {}, n, isCancellable))) return { text: t(lang, 'notFound', { n }) }
@@ -610,6 +610,13 @@ async function commit (type: string, id: string, data: object, n: number, valid:
 /** El nombre de una sesión para mostrarla: el suyo, o un id corto si no tiene. */
 const labelOf = (session: SessionRecord) => session.name !== '' ? session.name : session.id.slice(0, 8)
 
+/** Una etiqueta por sesión: con el id corto cuando otra sesión lleva el mismo nombre. */
+function labelsOf (sessions: SessionRecord[]): string[] {
+  return sessions.map(session => sessions.filter(other => labelOf(other) === labelOf(session)).length > 1
+    ? `${labelOf(session)} (${session.id.slice(0, 8)})`
+    : labelOf(session))
+}
+
 /**
  * `run [N]`: pregunta qué elemento (si falta) y a dónde va. Las preguntas muestran los elementos solo
  * por su número. Si el dueño cierra un diálogo no se escribe nada y se responde la ayuda.
@@ -654,7 +661,8 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
   let target: string
   if (where === labels.newSession) {
     // Sin abrir terminal: el texto del dueño no pasa por la línea de comandos de ningún shell
-    return (await $.ui.copy({ text: item.text })).isCopied ? { text: t(lang, 'copiedForNew', { n }) } : help
+    const copied = await $.ui.copy({ text: item.text })
+    return { text: copied.isCopied ? t(lang, 'copiedForNew', { n }) : t(lang, 'copyFailed', { n, reason: copied.reason ?? '' }) }
   } else if (where === labels.thisSession) {
     target = sessionId
   } else if (labels.related !== undefined && where === labels.related && relatedRecord !== undefined) {
@@ -662,16 +670,22 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
   } else if (where === labels.otherOpen) {
     // Con una sola otra sesión abierta no hay nada que elegir: 2–4 opciones es lo que muestra el diálogo
     const choices = others.slice(0, ASK_MAX)
-    const answer = choices.length === 1 ? labelOf(choices[0] as SessionRecord) : await ask(t(lang, 'ask.whichSession'), choices.map(labelOf))
+    const shown = labelsOf(choices)
+    const answer = choices.length === 1 ? shown[0] : await ask(t(lang, 'ask.whichSession'), shown)
     if (answer === undefined) return help
-    const chosen = others.find(session => labelOf(session) === answer || session.name === answer || session.id === answer || (answer !== '' && session.id.startsWith(answer)))
+    // Una etiqueta o un nombre exactos, o un prefijo de id que solo lleve a una sesión; lo vacío no elige nada
+    const text = answer.trim()
+    const byName = [...choices.filter((_, i) => shown[i] === text), ...others.filter(session => session.name === text || session.id === text)]
+    const byPrefix = others.filter(session => session.id.startsWith(text))
+    const matches = text === '' ? [] : byName.length > 0 ? [...new Set(byName)] : byPrefix
+    const chosen = matches.length === 1 ? matches[0] : undefined
     if (chosen === undefined) return { text: t(lang, 'notFound', { n }) }
     target = chosen.id
   } else {
     return help
   }
   if (!(await commit('run', item.id, { target }, n, isRunnable))) return { text: t(lang, 'notFound', { n }) }
-  await tryDeliver()
+  // La entrega la lanza el hook de /park al terminar (no se espera aquí, como en los hooks de turno)
   return { text: t(lang, 'queued', { n }) }
 }
 

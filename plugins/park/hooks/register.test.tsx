@@ -59,6 +59,9 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const asks: { question: string; options: string[] }[] = []
   const answers: (string | null)[] = []
   const copies: string[] = []
+  // Se llama al preguntar, antes de que conteste el dueño
+  const onAsk: { run?: () => void } = {}
+  const copy: { fails?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused' } = {}
 
   // El motor entrega a los hooks de fs la ruta ya resuelta, con `\` en Windows
   const key = (path: string) => path.split(BACKSLASH).join('/')
@@ -119,13 +122,14 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
     const [q] = e.questions
     asks.push({ question: q?.question ?? '', options: (q?.options ?? []).map(option => option.label) })
+    onAsk.run?.()
     const answer = answers.shift()
     if (answer === undefined || answer === null) return { deny: 'dismissed' }
     return { result: { questions: e.questions, answers: { [q?.question ?? '']: answer } } }
   })
   on('ui.copy', ($, e) => {
     copies.push(e.text)
-    return { value: { isCopied: true } }
+    return { value: copy.fails === undefined ? { isCopied: true as const } : { isCopied: false as const, reason: copy.fails } }
   })
   on('ui.log', ($, e) => {
     logs.push(e.text)
@@ -152,7 +156,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies }
+  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk }
 }
 type World = ReturnType<typeof world>
 
@@ -1025,6 +1029,7 @@ test('run 1 hacia esta sesión escribe run, entrega al instante y responde queue
   await park($, 'secreto del dueño')
   w.answers.push(t('en', 'ask.thisSession'))
   const answer = await park($, 'run 1')
+  await w.clock.settle()
   expect(w.asks).toEqual([{ question: t('en', 'ask.where', { n: 1 }), options: [t('en', 'ask.thisSession'), t('en', 'ask.newSession')] }])
   expect(JSON.stringify(w.asks)).not.toContain('secreto')
   expect(w.events().map(e => e.type)).toEqual(['add', 'run', 'in-box'])
@@ -1143,6 +1148,7 @@ test('now N solo vale sobre un elemento en espera; sobre uno pendiente responde 
   await w.clock.settle()
   expect(w.fills).toEqual([])
   const answer = await park($, 'now 1')
+  await w.clock.settle()
   expect(answer.text).toBe(t('en', 'nowSet', { n: 1 }))
   expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'now s-s1:0', 'in-box s-s1:0'])
   expect(w.fills).toEqual(['uno'])
@@ -1171,10 +1177,90 @@ test('un run que no se pudo guardar cuenta para la siguiente entrega y se guarda
   w.writes.log = 'EBUSY: resource busy'
   w.answers.push(t('en', 'ask.thisSession'))
   const answer = await park($, 'run 1')
+  await w.clock.settle()
   expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
   expect(w.fills).toEqual(['uno'])
   delete w.writes.log
   await w.clock.advance(POLL)
   expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'in-box s-s1:0'])
   expect(w.fills).toEqual(['uno'])
+})
+
+test('en modo send, run hacia esta sesión libre termina enviado y sin cancel', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await park($, 'uno')
+  w.answers.push(t('en', 'ask.thisSession'))
+  const answer = await park($, 'run 1')
+  await w.clock.settle()
+  expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
+  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'sent s-s1:0'])
+  expect(w.prompts.map(p => p.text)).toEqual(['uno'])
+})
+
+test('en modo send, now sobre un elemento en espera termina enviado y sin cancel', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await park($, 'uno')
+  await stop($, { background_tasks: [workflow] })
+  w.answers.push(t('en', 'ask.thisSession'))
+  await park($, 'run 1')
+  await w.clock.settle()
+  expect(w.prompts).toEqual([])
+  expect((await park($, 'now 1')).text).toBe(t('en', 'nowSet', { n: 1 }))
+  await w.clock.settle()
+  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'now s-s1:0', 'sent s-s1:0'])
+})
+
+test('cancel sobre un elemento en espera lo devuelve a pendiente', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await stop($, { background_tasks: [workflow] })
+  expect((await park($, 'cancel 1')).text).toBe(t('en', 'cancelled', { n: 1 }))
+  expect(types(w)).toEqual(['cancel x-ext:0'])
+})
+
+test('una copia que falla lo dice con su motivo, no la ayuda', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  w.copy.fails = 'no-clipboard'
+  await start($)
+  await park($, 'idea')
+  w.answers.push(t('en', 'ask.newSession'))
+  const answer = await park($, 'run 1')
+  expect(answer.text).toBe(t('en', 'copyFailed', { n: 1, reason: 'no-clipboard' }))
+  expect(answer.text).not.toContain('idea')
+})
+
+test('dos sesiones con el mismo nombre se distinguen por su id; un prefijo ambiguo o un texto vacío no eligen', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  liveSession(w, 'ab12', 'Cobros')
+  liveSession(w, 'ab34', 'Cobros')
+  await start($)
+  await park($, 'uno')
+  w.answers.push(t('en', 'ask.otherOpen'), 'Cobros (ab34)')
+  await park($, 'run 1')
+  expect(w.asks[1]?.options).toEqual(['Cobros (ab12)', 'Cobros (ab34)'])
+  expect(w.events()[1]).toMatchObject({ type: 'run', target: 'ab34' })
+  const before = w.files.get(LOG)
+  for (const typed of ['Cobros', 'ab', '  ', 'zz']) {
+    w.answers.push(t('en', 'ask.otherOpen'), typed)
+    expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
+  }
+  expect(w.files.get(LOG)).toBe(before)
+  w.answers.push(t('en', 'ask.otherOpen'), 'ab12')
+  await park($, 'run 1')
+  expect(w.events().at(-1)).toMatchObject({ type: 'run', target: 'ab12' })
+})
+
+test('si el elemento se quita mientras se contesta a dónde va, responde notFound y no escribe run', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await park($, 'uno')
+  // el dueño contesta; justo antes, otro escritor quita el elemento
+  w.answers.push(t('en', 'ask.thisSession'))
+  w.onAsk.run = () => w.files.set(`${WS}/log/x-ext.jsonl`, JSON.stringify({ v: 1, w: 'x-ext', n: 0, at: 5_000, type: 'remove', id: 's-s1:0' }) + '\n')
+  const before = w.events().length
+  expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
+  expect(w.events().length).toBe(before)
 })

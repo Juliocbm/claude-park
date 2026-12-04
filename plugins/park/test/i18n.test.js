@@ -31,6 +31,7 @@ const TABLE = {
   'ask.whichSession': [],
   queued: ['n'],
   copiedForNew: ['n'],
+  copyFailed: ['n', 'reason'],
   nowSet: ['n'],
   cancelled: ['n'],
   'toast.inBox': ['n'],
