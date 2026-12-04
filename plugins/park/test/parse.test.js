@@ -72,3 +72,15 @@ test('-- parks the text as is', () => {
 test('subcommands are case-sensitive', () => {
   assert.deepEqual(parseCommand('List'), { kind: 'add', text: 'List', ambiguous: false })
 })
+
+test('list followed by anything is an ambiguous add, never bad', () => {
+  assert.deepEqual(parseCommand('list 5'), { kind: 'add', text: 'list 5', ambiguous: true })
+  assert.deepEqual(parseCommand('list 3 things to buy'), { kind: 'add', text: 'list 3 things to buy', ambiguous: true })
+})
+
+test('multi-line text is preserved', () => {
+  assert.deepEqual(parseCommand('edit 2 a\nb'), { kind: 'edit', n: 2, text: 'a\nb' })
+  assert.deepEqual(parseCommand('-- a\nb'), { kind: 'add', text: 'a\nb', ambiguous: false })
+  assert.deepEqual(parseCommand('fix\nthe bug'), { kind: 'add', text: 'fix\nthe bug', ambiguous: false })
+  assert.deepEqual(parseCommand('rm\n2'), { kind: 'rm', n: 2 })
+})

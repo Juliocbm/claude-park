@@ -10,8 +10,10 @@
  *   | { kind: 'now' | 'cancel' | 'rm' | 'up', n: number }
  *   | { kind: 'edit', n: number, text: string }
  *   | { kind: 'mv', n: number, m: number }
- *   | { kind: 'bad', usage: 'run'|'now'|'cancel'|'rm'|'up'|'edit'|'mv' }} Command
+ *   | { kind: 'bad', usage: Usage }} Command
  */
+
+/** @typedef {'run'|'now'|'cancel'|'rm'|'up'|'edit'|'mv'} Usage Subcomandos cuya forma lleva números. */
 
 const SUBCOMMANDS = new Set(['list', 'run', 'now', 'cancel', 'rm', 'up', 'edit', 'mv'])
 
@@ -43,7 +45,10 @@ export function parseCommand(args) {
   const matched = matchForm(head, rest, whole)
   if (matched) return matched
   // El resto empieza con un número: el usuario quiso el subcomando y se equivocó.
-  if (rest.length > 0 && /^\d+$/.test(rest[0])) return { kind: 'bad', usage: /** @type {any} */ (head) }
+  // `list` no lleva nada: lo que le siga es una nota, nunca un error de uso.
+  if (head !== 'list' && rest.length > 0 && /^\d+$/.test(rest[0])) {
+    return { kind: 'bad', usage: /** @type {Usage} */ (head) }
+  }
   return { kind: 'add', text: whole, ambiguous: true }
 }
 
@@ -80,7 +85,5 @@ function matchForm(head, rest, whole) {
       const m = positive(rest[1])
       return rest.length === 2 && n !== null && m !== null ? { kind: 'mv', n, m } : null
     }
-    default:
-      return null
   }
 }
