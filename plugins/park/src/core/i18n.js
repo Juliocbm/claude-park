@@ -12,7 +12,7 @@ export const MESSAGES = {
       'Usage:\n' +
       '/park <text>  park an idea\n' +
       '/park list  show the pile\n' +
-      '/park run [N]  deliver the pile, or item N\n' +
+      '/park run [N]  run item N (asks which one if omitted)\n' +
       '/park now N  stop waiting for background work\n' +
       '/park cancel N  put N back in the pile\n' +
       '/park edit N <text>  replace the text of N\n' +
@@ -61,7 +61,7 @@ export const MESSAGES = {
       'Uso:\n' +
       '/park <texto>  aparta una idea\n' +
       '/park list  muestra la pila\n' +
-      '/park run [N]  entrega la pila, o el elemento N\n' +
+      '/park run [N]  ejecuta el elemento N (si no das N, te pregunta cuál)\n' +
       '/park now N  deja de esperar el trabajo en segundo plano\n' +
       '/park cancel N  devuelve N a la pila\n' +
       '/park edit N <texto>  cambia el texto de N\n' +
