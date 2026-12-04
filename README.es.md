@@ -1,0 +1,125 @@
+[English](README.md) · **Español**
+
+# Park: aparca tus ideas, Claude sigue trabajando
+
+> 🚧 **En construcción.** Park está diseñado por completo y lo esencial ya se probó en un prototipo, pero todavía no
+> está construido. Este README describe cómo funcionará.
+
+## ¿Te ha pasado esto?
+
+Le pediste a Claude una tarea larga. Mientras trabaja, se te ocurre algo: *«luego pregúntale por qué falla el
+login»*, *«después hay que revisar los logs»*, *«ah, y que actualice el README»*.
+
+Y no sabes qué hacer con eso:
+
+- **Si lo escribes en el chat,** Claude lo lee a media tarea y se desvía de lo que estaba haciendo.
+- **Si abres otra conversación,** tienes dos Claudes gastando tu cuota al mismo tiempo.
+- **Si lo dejas en la cabeza,** media hora después ya no te acuerdas.
+
+**Park resuelve justo eso.**
+
+## Qué es
+
+Park es un estacionamiento para tus ideas. Lo apartas en un segundo, Claude ni se entera, y cuando tú decidas lo
+mandas a la conversación que quieras.
+
+## Cómo se usa: tres pasos
+
+**1. Aparcas.** Mientras Claude trabaja, escribes:
+
+```
+/park pregúntale por qué falla el login
+```
+
+Se guarda al instante. Claude no lo ve, no se interrumpe y no gasta nada de tu cuota. Si usas VS Code, también
+puedes aparcar con un atajo de teclado desde cualquier parte, sin ir al chat.
+
+**2. Se acumulan en tu pila.** En VS Code tienes una ventanita con todo lo que aparcaste en ese proyecto:
+
+```
+PARK · mi-proyecto                          [+]
+ 1  pregúntale por qué falla el login     ▶ ✎ ✕
+ 2  revisar los logs del servidor         ▶ ✎ ✕
+ 3  actualizar el README                  ▶ ✎ ✕
+```
+
+Puedes reordenarlas, corregirlas o borrarlas. Son borradores: no tienen que estar perfectas.
+
+**3. Las ejecutas cuando quieras.** Le das ▶ y Park te pregunta a qué conversación lo mandas:
+
+- **a la conversación donde se te ocurrió;**
+- **a otra que tengas abierta;**
+- **a una conversación nueva.**
+
+Si esa conversación está ocupada, Park **espera a que Claude termine**. Cuando termina, el texto aparece escrito en
+la caja del chat y tú solo das Enter.
+
+## Por qué te va a servir
+
+- **Nunca desvías a Claude.** Lo que aparcas no le llega hasta que termina lo que está haciendo.
+- **No gastas cuota.** Aparcar, ver, ordenar y borrar no usa la IA. Solo cuenta cuando mandas algo al chat, como
+  cualquier mensaje.
+- **No se te olvida nada.** La pila sigue ahí aunque cierres VS Code o reinicies la computadora, y sirve para todas
+  tus cuentas de Claude.
+- **Ordenas tu cabeza.** En vez de veinte ideas sueltas tienes una lista. Decides qué va primero y qué se descarta.
+- **Tú mandas.** Nada se ejecuta solo: tú eliges qué, cuándo y dónde.
+
+## Tus opciones
+
+| Opción | Qué decides |
+| --- | --- |
+| **Entrega** | **Dejar en la caja** (así viene): el texto aparece en el chat y tú das Enter. **Enviar solo**: sale en cuanto Claude queda libre, sin que estés mirando. |
+| **Idioma** | Inglés, español o automático, que sigue el idioma de tu VS Code o de tu sistema. Los comandos siempre están en inglés. |
+| **Lanzar ya** | Normalmente Park también espera el trabajo que Claude dejó corriendo en segundo plano. Con «Lanzar ya» deja de esperar eso, pero nunca corta a Claude a media respuesta. |
+
+## Si no usas VS Code
+
+Park también funciona en la terminal, con comandos:
+
+```
+/park list          ver tu pila
+/park run 2         ejecutar el 2 (te pregunta a dónde)
+/park edit 2 ...    corregirlo
+/park rm 2          borrarlo
+/park up 3          subirlo en la lista
+```
+
+## Lo que debes saber (sus límites)
+
+- **«Dejar en la caja» exige que des Enter.** Lo pensamos así a propósito. Si Claude terminó preguntándote algo, no
+  quieres que tu idea aparcada le gane a tu respuesta. Si prefieres que salga solo, cámbialo en **Entrega**,
+  sabiendo ese riesgo.
+- **Si estás escribiendo en la caja, Park no la toca.** Espera a que esté vacía y te avisa.
+- **Va de uno en uno.** Si mandas tres ideas a la misma conversación, salen una tras otra, cada vez que Claude
+  termina.
+- **Una conversación nueva abierta desde VS Code siempre deja el texto en la caja,** aunque hayas elegido «Enviar
+  solo».
+- **Cada proyecto tiene su propia pila.** Lo que aparcas en un proyecto no aparece en otro.
+- **No piensa por ti.** Park no resume, no prioriza ni interpreta tus notas. Es un estacionamiento, no un asistente.
+- **Vive en tu computadora.** No se sincroniza con otras máquinas ni se comparte con otras personas.
+- **En la terminal, por ahora, solo hay comandos.** Una ventanita para la terminal puede llegar después.
+- **Solo funciona con Claude Code.** Esperar a que Claude termine y escribir en su caja del chat usa funciones que
+  solo tiene Claude Code, así que Park no sirve con otros asistentes de IA.
+
+## En una frase
+
+**Park te deja pensar en voz alta sin interrumpir a Claude ni gastar cuota, y convierte esas ideas sueltas en una
+lista que tú decides cuándo y dónde ejecutar.**
+
+## Instalación
+
+Disponible cuando salga la primera versión:
+
+```
+/plugin marketplace add Juliocbm/claude-park
+/plugin install park@claude-park
+```
+
+La ventanita de VS Code es una extensión aparte (`.vsix`), que se publicará en los Releases de este repositorio. Es
+opcional: sin ella, Park funciona con los comandos de la terminal.
+
+**Requisitos:** Claude Code 2.1.299 o posterior en VS Code, o 2.1.287 o posterior en la terminal.
+
+## Licencia
+
+[MIT](LICENSE)

@@ -1,0 +1,126 @@
+**English** · [Español](README.es.md)
+
+# Park — park your ideas, Claude keeps working
+
+> 🚧 **Under construction.** Park is fully designed and its core mechanics were verified in a prototype, but it is
+> not built yet. This README describes how it will work.
+
+## Ever had this happen?
+
+You gave Claude a long task. While it works, something pops into your head: *"later, ask it why the login fails"*,
+*"then we need to check the logs"*, *"oh, and it should update the README"*.
+
+And you don't know what to do with it:
+
+- **If you type it in the chat,** Claude reads it mid-task and drifts away from what it was doing.
+- **If you open another conversation,** you have two Claudes burning your quota at the same time.
+- **If you keep it in your head,** half an hour later it's gone.
+
+**Park solves exactly that.**
+
+## What it is
+
+Park is a parking lot for your ideas. You set them aside in a second, Claude never notices, and when *you* decide,
+you send them to whichever conversation you want.
+
+## How to use it: three steps
+
+**1. Park it.** While Claude works, type:
+
+```
+/park ask it why the login fails
+```
+
+It's saved instantly. Claude doesn't see it, doesn't get interrupted, and none of your quota is spent. If you use
+VS Code, you can also park ideas with a keyboard shortcut from anywhere, without going to the chat.
+
+**2. Your ideas pile up.** In VS Code you get a small window with everything you parked in that project:
+
+```
+PARK · my-project                            [+]
+ 1  ask it why the login fails             ▶ ✎ ✕
+ 2  check the server logs                  ▶ ✎ ✕
+ 3  update the README                      ▶ ✎ ✕
+```
+
+You can reorder, edit or delete them. They're drafts: they don't have to be perfect.
+
+**3. Run them whenever you want.** Hit ▶ and Park asks where to send it:
+
+- **the conversation where the idea came up;**
+- **another one you have open;**
+- **a brand-new conversation.**
+
+If that conversation is busy, Park **waits for Claude to finish**. When it's done, the text appears typed in the
+chat box and you just press Enter.
+
+## Why you'll find it useful
+
+- **You never derail Claude.** Nothing you park reaches it until it finishes what it's doing.
+- **No quota spent.** Parking, viewing, reordering and deleting don't use the AI. Only what you send to the chat
+  counts, like any message.
+- **Nothing gets forgotten.** Your pile survives closing VS Code or restarting your computer, and it works across
+  all your Claude accounts.
+- **A clearer head.** Instead of twenty loose ideas you have one list. You decide what goes first and what gets
+  dropped.
+- **You're in charge.** Nothing runs on its own: you choose what, when and where.
+
+## Your options
+
+| Option | What you decide |
+| --- | --- |
+| **Delivery** | **Leave it in the box** (the default): the text appears in the chat and you press Enter. **Send it**: it goes out as soon as Claude is free, even if you're not watching. |
+| **Language** | English, Spanish, or automatic, which follows your VS Code or system language. Commands are always in English. |
+| **Now** | By default Park also waits for work Claude left running in the background. **Now** stops waiting for that, but it never cuts Claude off mid-answer. |
+
+## If you don't use VS Code
+
+Park also works in the terminal, with commands:
+
+```
+/park list          see your pile
+/park run 2         run item 2 (asks where to send it)
+/park edit 2 ...    rewrite it
+/park rm 2          delete it
+/park up 3          move it up the list
+```
+
+## What you should know (its limits)
+
+- **"Leave it in the box" needs you to press Enter.** That's on purpose. If Claude ended its turn by asking you
+  something, you don't want your parked idea to jump ahead of your answer. If you'd rather have it go out on its
+  own, switch **Delivery** to *Send it*, knowing that risk.
+- **If you're typing in the box, Park doesn't touch it.** It waits until the box is empty and lets you know.
+- **One at a time.** If you send three ideas to the same conversation, they go out one after another, each time
+  Claude finishes.
+- **A new conversation opened from VS Code always leaves the text in the box,** even with *Send it*.
+- **Each project has its own pile.** What you park in one project doesn't show up in another.
+- **It doesn't think for you.** Park doesn't summarize, prioritize or interpret your notes. It's a parking lot, not
+  an assistant.
+- **It lives on your computer.** It doesn't sync across machines or share with other people.
+- **In the terminal, only commands for now.** A terminal window may come later.
+- **Claude Code only.** Waiting for Claude to finish and typing into its chat box rely on features only Claude
+  Code has, so Park doesn't work with other AI assistants.
+
+## In one sentence
+
+**Park lets you think out loud without interrupting Claude or spending quota, and turns those loose ideas into a
+list you decide when and where to run.**
+
+## Install
+
+Available once the first version is released:
+
+```
+/plugin marketplace add Juliocbm/claude-park
+/plugin install park@claude-park
+```
+
+The VS Code window is a separate extension (`.vsix`), published in this repository's Releases. It's optional:
+without it, Park works with the terminal commands.
+
+**Requirements:** Claude Code 2.1.299 or newer in VS Code, or 2.1.287 or newer in the terminal.
+
+## License
+
+[MIT](LICENSE)

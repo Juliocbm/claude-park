@@ -1,0 +1,12 @@
+# Design notes and plans stay local: they contain the owner's personal setup
+docs/superpowers/
+
+# Build output
+node_modules/
+out/
+dist/
+*.vsix
+
+# Engine-generated types for mods under development
+.claude-plugin/types/
+**/.claude-plugin/types/
