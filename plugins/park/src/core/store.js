@@ -42,15 +42,6 @@ export function createStore({ fs, base, slug, writer, root }) {
   /** Cola: los append de este escritor se ejecutan uno tras otro. */
   let chain = Promise.resolve()
 
-  /** @param {string} path */
-  async function readOrEmpty(path) {
-    try {
-      return await fs.read(path)
-    } catch {
-      return ''
-    }
-  }
-
   /**
    * @param {string} type
    * @param {string|null} id
@@ -58,20 +49,27 @@ export function createStore({ fs, base, slug, writer, root }) {
    * @param {number} at
    */
   async function appendNow(type, id, data, at) {
-    if (text === null) {
-      text = await readOrEmpty(ownFile)
-      n = parseLog(text).length
+    let current = text
+    let next_n = n
+    if (current === null) {
+      // Solo "no existe" significa vacío; cualquier otro error de lectura se propaga.
+      current = (await fs.exists(ownFile)) ? await fs.read(ownFile) : ''
+      // Contador: mayor n propio + 1 (parseLog salta líneas rotas, contarlas repetiría ids).
+      next_n = parseLog(current).reduce((max, e) => (e.w === writer && Number.isInteger(e.n) ? Math.max(max, e.n + 1) : max), 0)
     }
-    const event = { v: 1, w: writer, n, at, type, id: id ?? `${writer}:${n}`, ...data }
-    const next = text + formatEvent(event)
-    await fs.write(ownFile, next)
-    text = next
-    n += 1
+    // Antes de escribir el registro: si falla, no queda nada guardado.
     if (!workspaceWritten) {
       const file = `${dir}/workspace.json`
       if (!(await fs.exists(file))) await fs.write(file, JSON.stringify({ root }))
       workspaceWritten = true
     }
+    const event = { ...data, v: 1, w: writer, n: next_n, at, type, id: id ?? `${writer}:${next_n}` }
+    // Una escritura cortada puede dejar una línea sin salto final.
+    const sep = current !== '' && !current.endsWith('\n') ? '\n' : ''
+    const next = current + sep + formatEvent(event)
+    await fs.write(ownFile, next)
+    text = next
+    n = next_n + 1
     return event
   }
 
@@ -87,7 +85,7 @@ export function createStore({ fs, base, slug, writer, root }) {
       const events = []
       for (const { name } of entries) {
         if (!name.endsWith('.jsonl')) continue
-        events.push(...parseLog(await readOrEmpty(`${logDir}/${name}`)))
+        events.push(...parseLog(await fs.read(`${logDir}/${name}`)))
       }
       return events
     },
@@ -124,7 +122,8 @@ export function createStore({ fs, base, slug, writer, root }) {
       for (const { name } of entries) {
         if (!name.endsWith('.json')) continue
         try {
-          records.push(JSON.parse(await fs.read(`${sessionsDir}/${name}`)))
+          const record = JSON.parse(await fs.read(`${sessionsDir}/${name}`))
+          if (record !== null && typeof record === 'object' && typeof record.beat === 'number') records.push(record)
         } catch {
           // archivo ilegible: se salta
         }

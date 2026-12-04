@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStore } from '../src/core/store.js'
+import { parseLog, reduce } from '../src/core/events.js'
+
+const parseLines = (t) => t.split('\n').filter(Boolean).length
 
 /** FsLike en memoria: write reemplaza el archivo y crea los directorios. */
 function memFs(initial = {}) {
@@ -75,8 +78,6 @@ test('una tienda nueva sobre un archivo propio con 3 líneas sigue con n = 3', a
   assert.equal(parseLines(fs.files.get('/p/ws/proj/log/s-a.jsonl')), 4)
 })
 
-const parseLines = (t) => t.split('\n').filter(Boolean).length
-
 test('append de un evento que no es add usa el id dado', async () => {
   const fs = memFs()
   const e = await mk(fs, 's-a').append('remove', 's-b:4', {}, 5)
@@ -105,4 +106,67 @@ test('saveSession y loadSessions; salta los archivos ilegibles', async () => {
 
 test('loadSessions sin carpeta devuelve vacío', async () => {
   assert.deepEqual(await mk(memFs(), 's-a').loadSessions(), [])
+})
+
+const OWN = '/p/ws/proj/log/s-a.jsonl'
+const line = (n) => JSON.stringify({ v: 1, w: 's-a', n, at: n, type: 'add', id: `s-a:${n}`, text: 'x' }) + '\n'
+
+test('un error de lectura del propio archivo rechaza y no escribe', async () => {
+  const fs = memFs({ [OWN]: line(0) })
+  const before = fs.files.get(OWN)
+  fs.read = async () => { throw new Error('EACCES') }
+  await assert.rejects(mk(fs, 's-a').append('add', null, { text: 'x' }, 1), /EACCES/)
+  assert.equal(fs.files.get(OWN), before)
+})
+
+test('si falla workspace.json, append rechaza sin guardar el evento y un reintento no duplica', async () => {
+  const fs = memFs()
+  const realWrite = fs.write
+  let fail = true
+  fs.write = async (path, text) => {
+    if (fail && path.endsWith('workspace.json')) throw new Error('disk')
+    return realWrite(path, text)
+  }
+  const s = mk(fs, 's-a')
+  await assert.rejects(s.append('add', null, { text: 'x' }, 1), /disk/)
+  assert.equal(fs.files.has(OWN), false)
+  fail = false
+  const e = await s.append('add', null, { text: 'x' }, 2)
+  assert.equal(e.id, 's-a:0')
+  assert.equal(parseLines(fs.files.get(OWN)), 1)
+})
+
+test('load propaga un error de lectura de un registro', async () => {
+  const fs = memFs({ [OWN]: line(0) })
+  fs.read = async () => { throw new Error('EIO') }
+  await assert.rejects(mk(fs, 's-b').load(), /EIO/)
+})
+
+test('con una línea rota en el propio archivo, el siguiente add no repite id', async () => {
+  const fs = memFs({ [OWN]: line(0) + '{roto\n' + line(2) })
+  const e = await mk(fs, 's-a').append('add', null, { text: 'nuevo' }, 9)
+  assert.equal(e.n, 3)
+  const { items } = reduce(parseLog(fs.files.get(OWN)), () => true)
+  assert.ok(items.some((i) => i.id === 's-a:3' && i.text === 'nuevo'))
+})
+
+test('un archivo que termina en línea parcial no se pega al nuevo evento', async () => {
+  const fs = memFs({ [OWN]: line(0) + '{"v":1,"w":"s-a","n":1,' })
+  const e = await mk(fs, 's-a').append('add', null, { text: 'nuevo' }, 9)
+  assert.ok(parseLog(fs.files.get(OWN)).some((x) => x.id === e.id && x.text === 'nuevo'))
+})
+
+test('data no puede pisar los campos reservados', async () => {
+  const fs = memFs()
+  const e = await mk(fs, 's-a').append('add', null, { text: 'x', w: 'otro', n: 99, v: 2, id: 'z', at: 0, type: 'remove' }, 5)
+  assert.deepEqual(e, { v: 1, w: 's-a', n: 0, at: 5, type: 'add', id: 's-a:0', text: 'x' })
+})
+
+test('loadSessions salta valores que no son registros con beat numérico', async () => {
+  const fs = memFs()
+  const s = mk(fs, 's-a')
+  fs.files.set('/p/ws/proj/sessions/a.json', 'null')
+  fs.files.set('/p/ws/proj/sessions/b.json', '{"id":"b"}')
+  fs.files.set('/p/ws/proj/sessions/c.json', '{"id":"c","beat":3}')
+  assert.deepEqual((await s.loadSessions()).map((r) => r.id), ['c'])
 })
