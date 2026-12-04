@@ -69,6 +69,7 @@ let host: {
   fillBox: (text: string) => Promise<{ isFilled: boolean }>
   submit: (text: string) => Promise<{ drop?: string }>
   runCommand: (command: string, args: string) => Promise<unknown>
+  commandNames: () => Promise<string[]>
   toast: (text: string) => void
   status: (text: string) => void
   debug: (text: string) => void
@@ -111,6 +112,7 @@ export const register: Register = (on, options) => {
       submit: (text: string) => $.prompt.submit({ text, asUser: true }),
       // Como si el dueño hubiera tecleado `/command args`
       runCommand: (command: string, args: string) => $.command.run({ command, args }),
+      commandNames: async () => (await $.command.list()).map(command => command.name),
       toast: (text: string) => $.ui.toast(text),
       status: (text: string) => $.ui.status(text),
       debug: (text: string) => $.ui.log(text, { to: 'debug' })
@@ -391,16 +393,21 @@ async function putInBox (item: Item, n: number): Promise<void> {
 }
 
 /**
- * Como el dueño: un texto que empieza con `/` corre como comando y otro va como su mensaje. Si no
- * entra, el elemento vuelve a pendiente en su lugar, así no se reintenta cada `POLL_MS`.
+ * Como el dueño: un texto que empieza con el nombre de un comando que existe (`/compact …`) corre
+ * como ese comando, y otro va como su mensaje. Si no entra, el elemento vuelve a pendiente en su
+ * lugar, así no se reintenta cada `POLL_MS` (R19). El motor no deja mandar como mensaje un texto
+ * que empieza con `/` (`/ruta/al/archivo …`): ese va a la caja, sin cambiarle nada, y el dueño da
+ * Enter (R21).
  */
 async function send (item: Item, n: number): Promise<void> {
   if (host === undefined) return
+  const slash = SLASH_COMMAND.exec(item.text)
+  const command = slash !== null && (await host.commandNames()).includes(slash[1] ?? '') ? slash : null
+  if (command === null && item.text.trimStart().startsWith('/')) return putInBox(item, n)
   let reason: string | undefined
   try {
-    const slash = SLASH_COMMAND.exec(item.text)
-    if (slash === null) reason = (await host.submit(item.text)).drop
-    else await host.runCommand(slash[1] ?? '', slash[2] ?? '')
+    if (command === null) reason = (await host.submit(item.text)).drop
+    else await host.runCommand(command[1] ?? '', command[2] ?? '')
   } catch (error) {
     reason = error instanceof Error ? error.message : String(error)
   }

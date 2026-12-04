@@ -43,6 +43,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const fills: string[] = []
   const prompts: { text: string; origin: unknown }[] = []
   const runs: { command: string; args: string; origin: unknown }[] = []
+  // Los comandos que existen en la sesión (`$.command.list()`)
+  const commandNames = ['compact', 'clear', 'park']
   const toasts: string[] = []
   const statuses: (string | undefined)[] = []
   // Cuántas veces se leyó la carpeta de registros de la pila
@@ -92,6 +94,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     runs.push({ command: e.command, args: e.args, origin: e.origin })
     return { text: 'no plugin answered' }
   })
+  on('command.list', () => ({ value: commandNames.map(name => ({ name, description: '', source: 'builtin' as never })) }))
   on('ui.log', ($, e) => {
     logs.push(e.text)
     return { value: undefined }
@@ -628,6 +631,22 @@ test('con delivery send un texto que empieza con / corre como comando', { option
   expect(w.runs).toEqual([{ command: 'compact', args: 'keep the tests\nand the plan', origin: expect.objectContaining({ kind: 'plugin' }) }])
   expect(w.prompts).toEqual([])
   expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0', text: '/compact keep the tests\nand the plan' })])
+})
+
+test('con delivery send un texto con / que no es un comando va a la caja, sin enviarse (R21)', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['/path/to/file please check']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['/path/to/file please check'])
+  expect(w.prompts).toEqual([])
+  expect(w.runs).toEqual([])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'in-box', id: 'x-ext:0', session: 's1' })])
+  expect(w.toasts).toEqual([t('en', 'toast.inBox', { n: 1 })])
+  // el dueño lo manda desde su caja y queda enviado
+  await owner($, '/path/to/file please check')
+  await w.clock.settle()
+  expect(w.events().map(e => e.type)).toEqual(['in-box', 'sent'])
 })
 
 /** Un comando que corre el dueño desde su caja. */
