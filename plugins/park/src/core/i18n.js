@@ -17,7 +17,7 @@ export const MESSAGES = {
       '/park cancel N  put N back in the pile\n' +
       '/park edit N <text>  replace the text of N\n' +
       '/park rm N  remove N\n' +
-      '/park up N  move N to the top\n' +
+      '/park up N  move item N up one place\n' +
       '/park mv N M  move N to position M\n' +
       '/park -- <text>  park text that starts with a command word',
     added: 'Parked as #{n}.',
@@ -64,7 +64,7 @@ export const MESSAGES = {
       '/park cancel N  devuelve N a la pila\n' +
       '/park edit N <texto>  cambia el texto de N\n' +
       '/park rm N  elimina N\n' +
-      '/park up N  sube N al principio\n' +
+      '/park up N  sube el elemento N un lugar\n' +
       '/park mv N M  mueve N a la posición M\n' +
       '/park -- <texto>  aparta un texto que empieza con una palabra de comando',
     added: 'Apartado como #{n}.',
