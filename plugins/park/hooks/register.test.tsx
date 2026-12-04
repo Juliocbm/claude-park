@@ -630,6 +630,55 @@ test('con delivery send un texto que empieza con / corre como comando', { option
   expect(w.events()).toEqual([expect.objectContaining({ type: 'sent', id: 'x-ext:0', text: '/compact keep the tests\nand the plan' })])
 })
 
+/** Un comando que corre el dueño desde su caja. */
+const ownerCommand = ($: Engine, command: string, args = '') => $.command.run({
+  command,
+  args,
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: false, columns: 100 }
+})
+
+test('un /comando en la caja que el dueño corre queda enviado, y luego llega el siguiente', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['/compact keep the tests', 'dos']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['/compact keep the tests'])
+  w.box.text = ''
+  await ownerCommand($, 'compact', 'keep the tests')
+  await w.clock.settle()
+  expect(w.events()).toEqual([
+    expect.objectContaining({ type: 'in-box', id: 'x-ext:0' }),
+    expect.objectContaining({ type: 'sent', id: 'x-ext:0', session: 's1', text: '/compact keep the tests' })
+  ])
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['/compact keep the tests', 'dos'])
+})
+
+test('si el dueño corre otro comando, el /comando de la caja vuelve a la pila', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['/compact keep the tests']))
+  await start($)
+  await w.clock.advance(POLL)
+  // el comando que corre otro plugin no es del dueño
+  await $.command.run({ command: 'clear', args: '', origin: { kind: 'plugin', name: 'otro' }, presentation: { isFullscreen: false, columns: 100 } })
+  await w.clock.settle()
+  expect(w.events().map(e => e.type)).toEqual(['in-box'])
+  await ownerCommand($, 'clear')
+  await w.clock.settle()
+  expect(w.events().map(e => `${e.type} ${e.id}`)).toEqual(['in-box x-ext:0', 'back x-ext:0'])
+})
+
+test('un comando del dueño no toca un elemento de texto que está en la caja', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['revisar logs']))
+  await start($)
+  await w.clock.advance(POLL)
+  await ownerCommand($, 'clear')
+  await w.clock.settle()
+  expect(w.events().map(e => e.type)).toEqual(['in-box'])
+})
+
 test('con la sesión ocupada no entrega; al terminar el turno normal, sí, con Stop antes o después de turn.complete', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   writeExt(w, waitingFor(['uno', 'dos']))

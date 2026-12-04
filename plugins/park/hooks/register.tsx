@@ -148,7 +148,17 @@ export const register: Register = (on, options) => {
         if (sessionName !== '') await beatSafely()
       }
       // Solo lo que entró: un mensaje rechazado no saca nada de la caja
-      if (result.drop === undefined) void serial(() => settleBox(e.text))
+      if (result.drop === undefined) void serial(() => settleBox(e.text, false))
+    }
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // Un comando del dueño (que no pasa por `prompt.submit` como su texto) resuelve un `/…` de su caja
+  on('command.run', async ($, e, next) => {
+    const result = await next(e)
+    if (OWNER_ORIGINS.has(e.origin.kind)) {
+      const line = e.args === '' ? `/${e.command}` : `/${e.command} ${e.args}`
+      void serial(() => settleBox(line, true))
     }
     return result
   }).catch(($, e, next) => next(e))
@@ -406,13 +416,14 @@ async function send (item: Item, n: number): Promise<void> {
 
 /**
  * El dueño mandó `text`: el elemento que estaba en su caja queda enviado si conserva su primera
- * línea, y si no, vuelve a la pila.
+ * línea, y si no, vuelve a la pila. Un comando (`isCommand`, su línea `/nombre args`) solo
+ * resuelve un elemento que empieza con `/`.
  */
-async function settleBox (text: string): Promise<void> {
+async function settleBox (text: string, isCommand: boolean): Promise<void> {
   if (closed || host === undefined) return
   const { items } = await pile()
   const item = items.find(other => other.status === 'in-box' && other.target === sessionId)
-  if (item === undefined) return
+  if (item === undefined || (isCommand && !item.text.startsWith('/'))) return
   const at = await host.now()
   if (matchesParked(item.text, text)) await store.append('sent', item.id, { session: sessionId, text }, at)
   else await store.append('back', item.id, {}, at)
