@@ -2,8 +2,9 @@
 
 # Park: aparca tus ideas, Claude sigue trabajando
 
-> 🚧 **En construcción.** Park está diseñado por completo y lo esencial ya se probó en un prototipo, pero todavía no
-> está construido. Este README describe cómo funcionará.
+> 🚧 **En construcción.** El mod `/park` ya funciona, en la terminal y en el chat de Claude Code dentro de VS Code.
+> La ventanita de VS Code (la pila en pantalla y el atajo de teclado) todavía se está construyendo, así que esas
+> partes de este README describen cómo funcionará.
 
 ## ¿Te ha pasado esto?
 
@@ -72,17 +73,28 @@ la caja del chat y tú solo das Enter.
 | **Idioma** | Inglés, español o automático, que sigue el idioma de tu VS Code o de tu sistema. Los comandos siempre están en inglés. |
 | **Lanzar ya** | Normalmente Park también espera el trabajo que Claude dejó corriendo en segundo plano. Con «Lanzar ya» deja de esperar eso, pero nunca corta a Claude a media respuesta. |
 
+Entrega e Idioma se eligen en el `/config` de Claude Code (plugin «park»). «Lanzar ya» es un comando: `/park now N`.
+
 ## Si no usas VS Code
 
-Park también funciona en la terminal, con comandos:
+Park también funciona en la terminal, con comandos (en el chat de Claude de VS Code funcionan igual):
 
 ```
+/park <texto>       aparcar una idea
+/park -- <texto>    aparcarla tal cual (aunque empiece con una palabra de comando)
 /park list          ver tu pila
-/park run 2         ejecutar el 2 (te pregunta a dónde)
+/park run [2]       ejecutar el 2 (te pregunta a dónde)
+/park now 2         dejar de esperar el trabajo en segundo plano del 2
+/park cancel 2      cancelar una entrega que está en espera
 /park edit 2 ...    corregirlo
 /park rm 2          borrarlo
 /park up 3          subirlo en la lista
+/park mv 3 1        mover el 3 a la posición 1
 ```
+
+Al ejecutar un elemento eliges a dónde va: esta conversación, la relacionada, otra que tengas abierta o una nueva.
+Para una conversación nueva, Park copia el texto a tu portapapeles para que lo pegues ahí (la ventanita de VS Code
+abrirá las conversaciones directamente más adelante).
 
 ## Lo que debes saber (sus límites)
 
@@ -108,11 +120,17 @@ lista que tú decides cuándo y dónde ejecutar.**
 
 ## Instalación
 
-Disponible cuando salga la primera versión:
+Estos comandos funcionan cuando se publique la primera versión:
 
 ```
 /plugin marketplace add Juliocbm/claude-park
 /plugin install park@claude-park
+```
+
+Para probarlo ya, desde un clon local:
+
+```
+claude --plugin-dir <clon>/plugins/park
 ```
 
 La ventanita de VS Code es una extensión aparte (`.vsix`), que se publicará en los Releases de este repositorio. Es

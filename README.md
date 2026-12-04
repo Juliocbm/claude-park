@@ -2,8 +2,9 @@
 
 # Park — park your ideas, Claude keeps working
 
-> 🚧 **Under construction.** Park is fully designed and its core mechanics were verified in a prototype, but it is
-> not built yet. This README describes how it will work.
+> 🚧 **Under construction.** The `/park` mod already works, in the terminal and in Claude Code's chat in VS Code.
+> The VS Code window (the pile on screen and the keyboard shortcut) is still being built, so those parts of this
+> README describe how it will work.
 
 ## Ever had this happen?
 
@@ -73,17 +74,28 @@ chat box and you just press Enter.
 | **Language** | English, Spanish, or automatic, which follows your VS Code or system language. Commands are always in English. |
 | **Now** | By default Park also waits for work Claude left running in the background. **Now** stops waiting for that, but it never cuts Claude off mid-answer. |
 
+Delivery and Language are set in Claude Code's `/config` (plugin "park"). **Now** is a command: `/park now N`.
+
 ## If you don't use VS Code
 
-Park also works in the terminal, with commands:
+Park also works in the terminal, with commands (they work the same in VS Code's Claude chat):
 
 ```
+/park <text>        park an idea
+/park -- <text>     park it literally (even if it starts with a command word)
 /park list          see your pile
-/park run 2         run item 2 (asks where to send it)
+/park run [2]       run item 2 (asks where to send it)
+/park now 2         stop waiting for background work on item 2
+/park cancel 2      cancel a delivery that is waiting
 /park edit 2 ...    rewrite it
 /park rm 2          delete it
 /park up 3          move it up the list
+/park mv 3 1        move item 3 to position 1
 ```
+
+When you run an item, you choose where it goes: this conversation, the related one, another one you have open, or a
+new one. For a new conversation, Park copies the text to your clipboard so you can paste it there (the VS Code
+window will open conversations directly later).
 
 ## What you should know (its limits)
 
@@ -109,11 +121,17 @@ list you decide when and where to run.**
 
 ## Install
 
-Available once the first version is released:
+These commands work once the first version is published:
 
 ```
 /plugin marketplace add Juliocbm/claude-park
 /plugin install park@claude-park
+```
+
+To try it now from a local clone:
+
+```
+claude --plugin-dir <clone>/plugins/park
 ```
 
 The VS Code window is a separate extension (`.vsix`), published in this repository's Releases. It's optional:
