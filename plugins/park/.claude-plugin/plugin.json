@@ -1,0 +1,29 @@
+{
+  "name": "park",
+  "version": "0.1.0",
+  "description": "Park ideas with /park while Claude works, without interrupting it or spending quota, and send them to the session you choose when it is free.",
+  "author": {
+    "name": "Juliocbm",
+    "url": "https://github.com/Juliocbm"
+  },
+  "homepage": "https://github.com/Juliocbm/claude-park",
+  "repository": "https://github.com/Juliocbm/claude-park",
+  "license": "MIT",
+  "keywords": ["park", "queue", "prompts", "ideas", "productivity", "mod"],
+  "userConfig": {
+    "delivery": {
+      "type": "string",
+      "title": "Delivery",
+      "description": "box: the parked text is written in the chat box and you press Enter · send: it is sent as soon as the session is free",
+      "options": ["box", "send"],
+      "default": "box"
+    },
+    "language": {
+      "type": "string",
+      "title": "Language",
+      "description": "auto: Claude Code's language if set, else the system's; English when neither is recognized. Commands stay in English.",
+      "options": ["auto", "en", "es"],
+      "default": "auto"
+    }
+  }
+}

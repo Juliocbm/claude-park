@@ -1,0 +1,19 @@
+{
+  "name": "claude-park",
+  "owner": {
+    "name": "Juliocbm",
+    "url": "https://github.com/Juliocbm"
+  },
+  "metadata": {
+    "description": "Park: a parking lot for the ideas you get while Claude works."
+  },
+  "plugins": [
+    {
+      "name": "park",
+      "source": "./plugins/park",
+      "description": "Park ideas with /park while Claude works, and send them to the session you choose when it is free.",
+      "version": "0.1.0",
+      "category": "productivity"
+    }
+  ]
+}
