@@ -90,6 +90,9 @@ export const MESSAGES = {
     'ext.confirmRemove': 'Remove item #{n}?',
     'ext.copyNotSent': 'Copied to the clipboard. It was not sent.',
     'ext.noNativeClaude': 'No native Claude Code executable was found, so the terminal option is unavailable.',
+    'ext.badge': '{count} parked',
+    'ext.readError': 'Park could not read the pile. Showing the last data.',
+    'ext.writeError': 'Park could not save the change.',
   },
   es: {
     'cmd.description': 'Aparta una idea para después, sin interrumpir la sesión',
@@ -175,6 +178,9 @@ export const MESSAGES = {
     'ext.confirmRemove': '¿Eliminar el elemento #{n}?',
     'ext.copyNotSent': 'Se copió al portapapeles. No se envió.',
     'ext.noNativeClaude': 'No se encontró un ejecutable nativo de Claude Code, así que la opción de terminal no está disponible.',
+    'ext.badge': '{count} apartados',
+    'ext.readError': 'Park no pudo leer la pila. Se muestran los últimos datos.',
+    'ext.writeError': 'Park no pudo guardar el cambio.',
   },
 }
 

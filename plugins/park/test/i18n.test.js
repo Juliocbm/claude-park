@@ -76,6 +76,9 @@ const TABLE = {
   'ext.confirmRemove': ['n'],
   'ext.copyNotSent': [],
   'ext.noNativeClaude': [],
+  'ext.badge': ['count'],
+  'ext.readError': [],
+  'ext.writeError': [],
 }
 
 const params = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
