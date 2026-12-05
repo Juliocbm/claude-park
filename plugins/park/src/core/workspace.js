@@ -20,20 +20,25 @@ export function normalizeRoot(path, isWindows) {
 }
 
 /**
- * Convierte una raíz normalizada en un slug de `[a-z0-9-]`, sin guiones al inicio
- * ni al final. Si pasa de 80 caracteres, se recorta y se añade un hash FNV-1a de
- * 32 bits (hexadecimal) de la ruta completa, para que siga siendo único y estable.
+ * Convierte una raíz normalizada en un slug de `[a-z0-9-]`: una parte legible
+ * (la raíz en minúsculas, cada tramo de otros caracteres como un `-`, sin guiones
+ * al inicio ni al final, recortada) y siempre `-` más el hash FNV-1a de 32 bits
+ * (8 hexadecimales) de la raíz completa, con sus mayúsculas fuera de Windows (R28).
+ * La parte legible pierde mayúsculas, acentos y signos; el hash no, así dos
+ * proyectos distintos nunca comparten pila.
  *
  * @param {string} normalizedRoot Ruta ya pasada por `normalizeRoot`.
  * @returns {string} Slug de como mucho 80 caracteres.
  */
 export function workspaceSlug(normalizedRoot) {
-  const slug = normalizedRoot.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
-  if (slug.length <= MAX_SLUG_LENGTH) return slug
-
   const hash = fnv1a32(normalizedRoot).toString(16).padStart(HASH_HEX_LENGTH, '0')
-  const head = slug.slice(0, MAX_SLUG_LENGTH - HASH_HEX_LENGTH - 1).replace(/-+$/, '')
-  return `${head}-${hash}`
+  const head = normalizedRoot
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, MAX_SLUG_LENGTH - HASH_HEX_LENGTH - 1)
+    .replace(/-+$/, '')
+  return head === '' ? hash : `${head}-${hash}`
 }
 
 /**

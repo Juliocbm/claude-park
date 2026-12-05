@@ -4,14 +4,17 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { MESSAGES, t } from '../src/core/i18n.js'
+import { workspaceSlug } from '../src/core/workspace.js'
 
 // `claude plugin test` 2.1.332 lee `\\` de un literal de este archivo como `\`: las rutas con
 // barra invertida se escriben con String.raw y una sola barra, y nunca con `\\`.
 const BACKSLASH = String.fromCharCode(92)
 const HOME = String.raw`C:\Users\tester`
 const ROOT = String.raw`C:\Proyectos\Demo`
-// En Windows la raíz va en minúsculas y la base con `/` (R1, R2)
-const WS = 'C:/Users/tester/.park/ws/c-proyectos-demo'
+// En Windows la raíz va en minúsculas y la base con `/` (R1, R2); el slug termina en el hash de la raíz (R28)
+const wsOf = (root: string) => `C:/Users/tester/.park/ws/${workspaceSlug(root)}`
+const SLUG = workspaceSlug('c:/proyectos/demo')
+const WS = wsOf('c:/proyectos/demo')
 const LOG = `${WS}/log/s-s1.jsonl`
 
 type Lang = 'en' | 'es'
@@ -261,7 +264,7 @@ test('la lista dice a qué sesión espera un elemento, por qué, y en qué caja 
     ext(4, 500, { type: 'in-box', id: 'x-ext:1', session: 's2' })
   ].join('\n') + '\n')
   w.files.set(`${WS}/sessions/s2.json`, JSON.stringify({
-    v: 1, id: 's2', slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name: 'Bloque Cobros',
+    v: 1, id: 's2', slug: SLUG, root: 'c:/proyectos/demo', name: 'Bloque Cobros',
     account: 'default', surface: 'vscode', state: 'background', beat: 1_000
   }))
   await start($)
@@ -445,7 +448,7 @@ test('al arrancar escribe el registro de la sesión en idle, con cuenta y superf
   const w = world(on)
   await start($)
   expect(w.record()).toEqual({
-    v: 1, id: 's1', slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name: '', account: 'default',
+    v: 1, id: 's1', slug: SLUG, root: 'c:/proyectos/demo', name: '', account: 'default',
     surface: 'terminal', state: 'idle', beat: 1_000
   })
 })
@@ -666,7 +669,7 @@ test('session.end cancela lo que esperaba a esta sesión (waiting e in-box) y de
   ].join('\n') + '\n')
   // s2 está viva: lo que espera a otra sesión no se toca
   w.files.set(`${WS}/sessions/s2.json`, JSON.stringify({
-    v: 1, id: 's2', slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name: 'Otra',
+    v: 1, id: 's2', slug: SLUG, root: 'c:/proyectos/demo', name: 'Otra',
     account: 'default', surface: 'vscode', state: 'idle', beat: 1_000
   }))
   await start($)
@@ -705,9 +708,9 @@ test('R16: tras un /resume en el mismo proceso la sesión sigue con el id nuevo 
   w.session.root = String.raw`C:\Proyectos\Nueva`
   await $.session.end({ reason: 'resume', sessionId: 's1', resume: { id: 's7' } })
   expect(w.record('s1')).toMatchObject({ id: 's1', beat: 0 })
-  expect(JSON.parse(w.files.get('C:/Users/tester/.park/ws/c-proyectos-vieja/sessions/s7.json') ?? 'null')).toMatchObject({ id: 's7', state: 'idle', beat: 1_000 })
+  expect(JSON.parse(w.files.get(`${wsOf('c:/proyectos/vieja')}/sessions/s7.json`) ?? 'null')).toMatchObject({ id: 's7', state: 'idle', beat: 1_000 })
   await w.clock.advance(5_000)
-  expect(JSON.parse(w.files.get('C:/Users/tester/.park/ws/c-proyectos-vieja/sessions/s7.json') ?? 'null').beat).toBe(6_000)
+  expect(JSON.parse(w.files.get(`${wsOf('c:/proyectos/vieja')}/sessions/s7.json`) ?? 'null').beat).toBe(6_000)
 })
 
 test('si falla $.store, /park se registra igual y la raíz sale de la sesión', async ($, on) => {
@@ -741,11 +744,11 @@ test('R13: un session.start repetido de la misma sesión reusa la raíz guardada
   w.session.root = String.raw`C:\Proyectos\Otra`
   await start($)
   expect(w.files.has(`${WS}/sessions/s1.json`)).toBe(true)
-  expect(w.files.has('C:/Users/tester/.park/ws/c-proyectos-otra/sessions/s1.json')).toBe(false)
+  expect(w.files.has(`${wsOf('c:/proyectos/otra')}/sessions/s1.json`)).toBe(false)
   // una sesión con otro id arranca en la raíz de ahora
   w.session.id = 's9'
   await start($)
-  expect(w.files.has('C:/Users/tester/.park/ws/c-proyectos-otra/sessions/s9.json')).toBe(true)
+  expect(w.files.has(`${wsOf('c:/proyectos/otra')}/sessions/s9.json`)).toBe(true)
 })
 
 // ── Entrega a la sesión (Tarea 9) ──────────────────────────────────────────────
@@ -1230,7 +1233,7 @@ test('con delivery send, si no se pueden listar los comandos, no cancela y lo re
 
 /** Una sesión viva de otro dueño, con su latido (por omisión, el de ahora). */
 const liveSession = (w: World, id: string, name: string, beat = 1_000) => w.files.set(`${WS}/sessions/${id}.json`, JSON.stringify({
-  v: 1, id, slug: 'c-proyectos-demo', root: 'c:/proyectos/demo', name, account: 'default', surface: 'vscode', state: 'idle', beat
+  v: 1, id, slug: SLUG, root: 'c:/proyectos/demo', name, account: 'default', surface: 'vscode', state: 'idle', beat
 }))
 const types = (w: World) => w.events().map(e => `${e.type} ${e.id}`)
 
