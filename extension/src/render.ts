@@ -34,7 +34,8 @@ function renderRow(row: Row, t: T, ui: Ui): string {
   if (ui.editing && Object.hasOwn(ui.editing, row.id)) {
     return `<li class="${classes} editing" data-id="${id}">
 <span class="n">${row.n}</span>
-<div class="body"><textarea class="edit" data-id="${id}" rows="4">${escapeHtml(ui.editing[row.id])}</textarea>
+<div class="body"><textarea class="edit" data-id="${id}" rows="4">
+${escapeHtml(ui.editing[row.id])}</textarea>
 <div class="actions"><button data-action="save" data-id="${id}">${escapeHtml(t('ext.save'))}</button>
 <button class="secondary" data-action="discard" data-id="${id}">${escapeHtml(t('ext.discard'))}</button></div></div>
 </li>`;
@@ -54,7 +55,7 @@ function renderRow(row: Row, t: T, ui: Ui): string {
     ui.confirming === row.id
       ? `<div class="confirm"><span>${escapeHtml(t('ext.confirmRemove', { n: row.n }))}</span>
 <button data-action="confirm-remove" data-id="${id}">${escapeHtml(t('ext.remove'))}</button>
-<button class="secondary" data-action="cancel-remove" data-id="${id}">${escapeHtml(t('ext.discard'))}</button></div>`
+<button class="secondary" data-action="cancel-remove" data-id="${id}">${escapeHtml(t('ext.cancel'))}</button></div>`
       : '';
   return `<li class="${classes}" data-id="${id}" draggable="true" tabindex="0">
 <span class="n">${row.n}</span>
@@ -70,7 +71,7 @@ function renderSent(sent: SentRow[], t: T, ui: Ui): string {
     ? `<ul class="sent-list">${sent
         .map(
           (s) =>
-            `<li class="sent-row" data-id="${escapeHtml(s.id)}"><div class="text">${escapeHtml(s.firstLine)}</div>${button('repark', s.id, t('ext.repark'), '↺')}</li>`,
+            `<li class="sent-row" data-id="${escapeHtml(s.id)}"><div class="text">${escapeHtml(s.firstLine)}</div><button class="secondary" data-action="repark" data-id="${escapeHtml(s.id)}">${escapeHtml(t('ext.repark'))}</button></li>`,
         )
         .join('')}</ul>`
     : '';

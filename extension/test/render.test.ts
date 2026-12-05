@@ -83,3 +83,17 @@ test('confirmation, sent section and delivery footer', () => {
   assert.ok(!closed.includes('data-action="repark"'));
   assert.ok(!render(model([row()]), t).includes('class="delivery"'));
 });
+
+test('a leading newline in an item text survives in the edit textarea', () => {
+  const r = row({ text: '\nlater', firstLine: 'later' });
+  const out = render(model([r]), t, { editing: { a: r.text } });
+  // The HTML parser drops one newline right after <textarea>: the template emits its own, so the data newline stays.
+  assert.ok(out.includes('rows="4">\n\nlater</textarea>'));
+});
+
+test('remove confirmation dismisses with Cancel; Park again is a text button', () => {
+  const m = model([row()], { sent: [{ id: 's', firstLine: 'old', sentAt: 1, canRepark: true }] });
+  const out = render(m, t, { confirming: 'a', sentOpen: true });
+  assert.ok(/data-action="cancel-remove"[^>]*>Cancel</.test(out));
+  assert.ok(/data-action="repark"[^>]*>Park again</.test(out));
+});

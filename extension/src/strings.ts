@@ -9,14 +9,7 @@ const KEYS = [
   'ext.confirmRemove',
 ] as const;
 
+/** Templates keep their {param} placeholders (t leaves unknown params intact); the page fills them. */
 export function buildStrings(lang: Lang): Record<string, string> {
-  // Templates keep their {param} placeholders: the page interpolates them.
-  return Object.fromEntries(KEYS.map((k) => [k, rawTemplate(lang, k)]));
-}
-
-function rawTemplate(lang: Lang, key: string): string {
-  const params: Record<string, string> = {};
-  // Re-insert each placeholder verbatim so t() leaves it untouched.
-  for (const m of t(lang, key, {}).matchAll(/\{(\w+)\}/g)) params[m[1]] = m[0];
-  return t(lang, key, params);
+  return Object.fromEntries(KEYS.map((k) => [k, t(lang, k)]));
 }

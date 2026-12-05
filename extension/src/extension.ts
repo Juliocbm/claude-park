@@ -27,7 +27,8 @@ class PileProvider implements vscode.WebviewViewProvider {
         vscode.Uri.joinPath(this.extensionUri, 'dist'),
       ],
     };
-    // A fresh nonce on every resolve: the view is resolved again each time it becomes visible.
+    // A fresh nonce on every resolve. The view may stay alive while its document is recreated (then this does not
+    // run again): the page posting `ready` on every load is what re-syncs it.
     const nonce = randomBytes(16).toString('base64url');
     const lang = currentLang();
     webview.html = renderPage({

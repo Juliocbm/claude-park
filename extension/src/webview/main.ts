@@ -1,9 +1,12 @@
 import { render } from '../render.ts';
 import type { Ui } from '../render.ts';
 import type { Model } from '../viewModel.ts';
+import { moveTarget } from '../moveTarget.ts';
 
 interface VsCodeApi {
   postMessage(message: unknown): void;
+  getState(): unknown;
+  setState(state: unknown): void;
 }
 declare function acquireVsCodeApi(): VsCodeApi;
 
@@ -16,6 +19,19 @@ let model: Model | null = null;
 let strings: Record<string, string> = {};
 const ui: Required<Ui> = { editing: {}, confirming: null, sentOpen: false };
 let focusAfterRender: string | null = null;
+
+/** The document is discarded when the view is hidden: keep the owner's unsent work in the webview state. */
+interface Saved { draft: string; editing: Record<string, string>; sentOpen: boolean }
+function persist(): void {
+  const state: Saved = { draft: composer.value, editing: ui.editing, sentOpen: ui.sentOpen };
+  vscode.setState(state);
+}
+const saved = vscode.getState() as Partial<Saved> | undefined;
+if (saved) {
+  composer.value = typeof saved.draft === 'string' ? saved.draft : '';
+  ui.editing = saved.editing && typeof saved.editing === 'object' ? { ...saved.editing } : {};
+  ui.sentOpen = saved.sentOpen === true;
+}
 
 /** Look up a text the host sent and fill its {param} placeholders. */
 function t(key: string, params: Record<string, string | number> = {}): string {
@@ -36,7 +52,9 @@ function draw(): void {
   const editId = editing ? (active.dataset.id ?? null) : null;
   const caret: [number, number] | null = editing ? [active.selectionStart, active.selectionEnd] : null;
 
+  dragId = null; // a redraw replaces the rows: a stale drag id must not post a move
   root.innerHTML = render(model, t, ui);
+  persist();
 
   const target = focusAfterRender;
   focusAfterRender = null;
@@ -62,6 +80,7 @@ function addFromComposer(): void {
   if (text.trim() === '') return;
   vscode.postMessage({ type: 'add', text });
   composer.value = '';
+  persist();
 }
 
 composer.addEventListener('keydown', (e) => {
@@ -70,6 +89,7 @@ composer.addEventListener('keydown', (e) => {
     addFromComposer();
   }
 });
+composer.addEventListener('input', persist);
 addButton.addEventListener('click', addFromComposer);
 
 root.addEventListener('input', (e) => {
@@ -122,26 +142,22 @@ root.addEventListener('keydown', (e) => {
   const row = (e.target as HTMLElement).closest<HTMLElement>('li.row');
   if (!row || e.target !== row || !e.altKey || !model) return;
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-  const rows = model.rows;
-  const i = rows.findIndex((r) => r.id === row.dataset.id);
-  if (i < 0) return;
+  const id = row.dataset.id ?? '';
   e.preventDefault();
-  if (e.key === 'ArrowUp' && i > 0) {
-    focusAfterRender = rows[i].id;
-    vscode.postMessage({ type: 'move', id: rows[i].id, before: rows[i - 1].id });
-  } else if (e.key === 'ArrowDown' && i < rows.length - 1) {
-    focusAfterRender = rows[i].id;
-    vscode.postMessage({ type: 'move', id: rows[i].id, before: i + 2 < rows.length ? rows[i + 2].id : null });
-  }
+  const move = moveTarget(model.rows.map((r) => r.id), id, { dir: e.key === 'ArrowUp' ? 'up' : 'down' });
+  if (!move) return;
+  focusAfterRender = id;
+  vscode.postMessage({ type: 'move', id, before: move.before });
 });
 
-/** HTML5 drag and drop reorder. */
+/** HTML5 drag and drop reorder. Only the row itself starts a drag, with a Park-specific MIME type. */
+const DRAG_TYPE = 'application/x-park-item';
 let dragId: string | null = null;
 root.addEventListener('dragstart', (e) => {
-  const row = (e.target as HTMLElement).closest<HTMLElement>('li.row');
-  if (!row || !row.dataset.id) return;
+  const row = e.target;
+  if (!(row instanceof HTMLElement) || !row.matches('li.row') || !row.dataset.id) return;
   dragId = row.dataset.id;
-  e.dataTransfer?.setData('text/plain', dragId);
+  e.dataTransfer?.setData(DRAG_TYPE, dragId);
   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
   row.classList.add('dragging');
 });
@@ -152,6 +168,9 @@ root.addEventListener('dragend', () => {
   dragId = null;
   clearDropMarks();
 });
+function isParkDrag(e: DragEvent): boolean {
+  return dragId !== null && !!e.dataTransfer && Array.from(e.dataTransfer.types).includes(DRAG_TYPE);
+}
 function dropPosition(e: DragEvent): { row: HTMLElement; after: boolean } | null {
   const row = (e.target as HTMLElement).closest<HTMLElement>('li.row');
   if (!row) return null;
@@ -159,29 +178,25 @@ function dropPosition(e: DragEvent): { row: HTMLElement; after: boolean } | null
   return { row, after: e.clientY > rect.top + rect.height / 2 };
 }
 root.addEventListener('dragover', (e) => {
-  if (!dragId) return;
+  if (!isParkDrag(e)) return;
   e.preventDefault();
   root.querySelectorAll('.drop-before, .drop-after').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
   const pos = dropPosition(e);
   if (pos) pos.row.classList.add(pos.after ? 'drop-after' : 'drop-before');
 });
 root.addEventListener('drop', (e) => {
-  if (!dragId || !model) return;
+  if (!isParkDrag(e) || !model) return;
   e.preventDefault();
   const pos = dropPosition(e);
-  const id = dragId;
+  const id = dragId as string;
   dragId = null;
   clearDropMarks();
   if (!pos) return;
-  const rows = model.rows;
-  const targetIndex = rows.findIndex((r) => r.id === pos.row.dataset.id);
+  const ids = model.rows.map((r) => r.id);
+  const targetIndex = ids.indexOf(pos.row.dataset.id ?? '');
   if (targetIndex < 0) return;
-  const beforeIndex = pos.after ? targetIndex + 1 : targetIndex;
-  const before = beforeIndex < rows.length ? rows[beforeIndex].id : null;
-  if (before === id) return;
-  const from = rows.findIndex((r) => r.id === id);
-  if (from >= 0 && before === (rows[from + 1]?.id ?? null)) return; // already there
-  vscode.postMessage({ type: 'move', id, before });
+  const move = moveTarget(ids, id, { index: pos.after ? targetIndex + 1 : targetIndex });
+  if (move) vscode.postMessage({ type: 'move', id, before: move.before });
 });
 
 window.addEventListener('message', (e: MessageEvent) => {
