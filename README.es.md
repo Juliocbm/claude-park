@@ -70,7 +70,7 @@ la caja del chat y tú solo das Enter.
 | Opción | Qué decides |
 | --- | --- |
 | **Entrega** | **Dejar en la caja** (así viene): el texto aparece en el chat y tú das Enter. **Enviar solo**: sale en cuanto Claude queda libre, sin que estés mirando. |
-| **Idioma** | Inglés, español o automático, que sigue el idioma de tu VS Code o de tu sistema. Los comandos siempre están en inglés. |
+| **Idioma** | Inglés, español o automático, que sigue el ajuste `language` de Claude Code o, si no está puesto, el idioma de tu sistema. Los comandos siempre están en inglés. |
 | **Lanzar ya** | Normalmente Park también espera el trabajo que Claude dejó corriendo en segundo plano. Con «Lanzar ya» deja de esperar eso, pero nunca corta a Claude a media respuesta. |
 
 Entrega e Idioma se eligen en el `/config` de Claude Code (plugin «park»). «Lanzar ya» es un comando: `/park now N`.
@@ -136,7 +136,7 @@ claude --plugin-dir <clon>/plugins/park
 La ventanita de VS Code es una extensión aparte (`.vsix`), que se publicará en los Releases de este repositorio. Es
 opcional: sin ella, Park funciona con los comandos de la terminal.
 
-**Requisitos:** Claude Code 2.1.299 o posterior en VS Code, o 2.1.287 o posterior en la terminal.
+**Requisitos:** Claude Code 2.1.332 o posterior (la versión con la que se probó Park), en VS Code o en la terminal.
 
 ## Licencia
 

@@ -71,7 +71,7 @@ chat box and you just press Enter.
 | Option | What you decide |
 | --- | --- |
 | **Delivery** | **Leave it in the box** (the default): the text appears in the chat and you press Enter. **Send it**: it goes out as soon as Claude is free, even if you're not watching. |
-| **Language** | English, Spanish, or automatic, which follows your VS Code or system language. Commands are always in English. |
+| **Language** | English, Spanish, or automatic, which follows Claude Code's `language` setting, or your system's language when that isn't set. Commands are always in English. |
 | **Now** | By default Park also waits for work Claude left running in the background. **Now** stops waiting for that, but it never cuts Claude off mid-answer. |
 
 Delivery and Language are set in Claude Code's `/config` (plugin "park"). **Now** is a command: `/park now N`.
@@ -137,7 +137,7 @@ claude --plugin-dir <clone>/plugins/park
 The VS Code window is a separate extension (`.vsix`), published in this repository's Releases. It's optional:
 without it, Park works with the terminal commands.
 
-**Requirements:** Claude Code 2.1.299 or newer in VS Code, or 2.1.287 or newer in the terminal.
+**Requirements:** Claude Code 2.1.332 or newer (the version Park was tested with), in VS Code or in the terminal.
 
 ## License
 

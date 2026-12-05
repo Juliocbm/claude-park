@@ -9,6 +9,7 @@
   "homepage": "https://github.com/Juliocbm/claude-park",
   "repository": "https://github.com/Juliocbm/claude-park",
   "license": "MIT",
+  "engines": { "claude-code": ">=2.1.332" },
   "keywords": ["park", "queue", "prompts", "ideas", "productivity", "mod"],
   "userConfig": {
     "delivery": {
