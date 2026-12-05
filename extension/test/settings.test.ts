@@ -7,6 +7,17 @@ test('deliveryFrom reads the configured delivery', () => {
   assert.equal(deliveryFrom('{"pluginConfigs":{"park":{"options":{"delivery":"box"}}}}'), 'box');
 });
 
+test('deliveryFrom finds the plugin under its real settings keys', () => {
+  const cfg = (k: string) => `{"pluginConfigs":{"${k}":{"options":{"delivery":"send"}}}}`;
+  assert.equal(deliveryFrom(cfg('park@claude-park')), 'send');
+  assert.equal(deliveryFrom(cfg('park@inline')), 'send');
+  assert.equal(deliveryFrom(cfg('park')), 'send');
+  assert.equal(deliveryFrom(cfg('park@other-market')), 'send');
+  assert.equal(deliveryFrom(cfg('parkour@x')), 'box');
+  assert.equal(deliveryFrom('{"pluginConfigs":{"park@inline":{"options":{"delivery":"send"}},"park@claude-park":{"options":{"delivery":"box"}}}}'), 'box');
+  assert.equal(deliveryFrom('﻿' + cfg('park@claude-park')), 'send');
+});
+
 test('deliveryFrom defaults to box when the value is missing or unknown', () => {
   assert.equal(deliveryFrom('{}'), 'box');
   assert.equal(deliveryFrom('{"pluginConfigs":{"park":{}}}'), 'box');
