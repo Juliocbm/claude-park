@@ -23,7 +23,9 @@ function detailOf(lang: Lang, state: string, account: string): string {
 /**
  * Where an item can run, in this order: the related session (open or closed), the other open sessions of the
  * workspace (most recent beat first), a new VS Code session, a new terminal session. `root` is already normalized by
- * the caller's platform rule; session roots are normalized here with the same rule (`caseInsensitive`).
+ * the caller's platform rule; session roots are normalized here with the same rule (`caseInsensitive`). A session
+ * belongs to the folder where it started: only a root equal to the workspace's counts (one that started in a
+ * subfolder reads that folder's own pile and would never see the run).
  * A closed related session comes from the item's own `related` field (the store skips stale records).
  */
 export function destinationsFor(
@@ -34,11 +36,8 @@ export function destinationsFor(
   lang: Lang,
   caseInsensitive = false,
 ): Destination[] {
-  const inside = (s: WorkspaceSession): boolean => {
-    if (typeof s.root !== 'string') return false;
-    const r = normalizeRoot(s.root, caseInsensitive);
-    return r === root || r.startsWith(root + '/');
-  };
+  const here = (s: WorkspaceSession): boolean =>
+    typeof s.root === 'string' && normalizeRoot(s.root, caseInsensitive) === root;
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const out: Destination[] = [];
   const related = item.related ?? null;
@@ -60,7 +59,7 @@ export function destinationsFor(
     }
   }
   const others = sessions
-    .filter((s) => s.id !== related?.session && isAlive(s, now) && inside(s))
+    .filter((s) => s.id !== related?.session && isAlive(s, now) && here(s))
     .sort((a, b) => b.beat - a.beat);
   for (const s of others) {
     out.push({

@@ -20,7 +20,7 @@ const rec = (id: string, over: Record<string, unknown> = {}) => ({
   id, name: id, state: 'idle' as const, beat: NOW - 1000, root, account: 'default', ...over,
 });
 
-test('Foco 4: other workspace and stale beat are not session destinations; closed related is resume', () => {
+test('Foco 4 / E5: another workspace, a subfolder and a stale beat are not session destinations; closed related is resume', () => {
   const sessions = [
     rec('a'),
     rec('other', { root: '/work/other' }),
@@ -30,9 +30,19 @@ test('Foco 4: other workspace and stale beat are not session destinations; close
   ];
   const item = { related: { session: UUID, name: 'Gone', account: '.claude-cuenta3' } };
   const d = destinationsFor(item, sessions, NOW, root, 'en');
-  assert.deepEqual(d.map((x) => x.kind), ['resume', 'session', 'session', 'newVscode', 'newTerminal']);
-  assert.deepEqual(d.filter((x) => x.kind === 'session').map((x) => (x as { id: string }).id), ['nested', 'a']);
+  assert.deepEqual(d.map((x) => x.kind), ['resume', 'session', 'newVscode', 'newTerminal']);
+  // E5: a session that started in a subfolder reads its own pile, so it would never see the run
+  assert.deepEqual(d.filter((x) => x.kind === 'session').map((x) => (x as { id: string }).id), ['a']);
   assert.deepEqual(d[0], { kind: 'resume', id: UUID, account: '.claude-cuenta3', label: 'Reopen Gone and continue it' });
+});
+
+test('E5: on Windows a session root matches the workspace root whatever its case and separators, never a subfolder', () => {
+  const sessions = [
+    rec('same', { root: 'C:\\Work\\App\\' }),
+    rec('sub', { root: 'C:\\Work\\App\\sub', beat: NOW - 500 }),
+  ];
+  const d = destinationsFor({ related: null }, sessions, NOW, 'c:/work/app', 'en', true);
+  assert.deepEqual(d.map((x) => (x.kind === 'session' ? x.id : x.kind)), ['same', 'newVscode', 'newTerminal']);
 });
 
 test('exact order with an open related session first', () => {
