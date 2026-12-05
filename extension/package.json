@@ -5,6 +5,9 @@
   "version": "0.1.0",
   "publisher": "juliocbm",
   "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Juliocbm/claude-park.git", "directory": "extension" },
+  "homepage": "https://github.com/Juliocbm/claude-park#readme",
+  "bugs": { "url": "https://github.com/Juliocbm/claude-park/issues" },
   "type": "module",
   "main": "./dist/extension.cjs",
   "engines": {

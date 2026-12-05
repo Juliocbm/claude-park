@@ -2,10 +2,6 @@
 
 # Park: aparca tus ideas, Claude sigue trabajando
 
-> 🚧 **En construcción.** El mod `/park` ya funciona, en la terminal y en el chat de Claude Code dentro de VS Code.
-> La ventanita de VS Code (la pila en pantalla y el atajo de teclado) todavía se está construyendo, así que esas
-> partes de este README describen cómo funcionará.
-
 ## ¿Te ha pasado esto?
 
 Le pediste a Claude una tarea larga. Mientras trabaja, se te ocurre algo: *«luego pregúntale por qué falla el
@@ -44,16 +40,19 @@ PARK · mi-proyecto                          [+]
  3  actualizar el README                  ▶ ✎ ✕
 ```
 
-Puedes reordenarlas, corregirlas o borrarlas. Son borradores: no tienen que estar perfectas.
+La abres desde el icono de Park en la barra lateral. Aparcas desde cualquier parte con **Ctrl+Alt+P** (Cmd+Alt+P en
+Mac), las reordenas arrastrando y las corriges o borras. Son borradores: no tienen que estar perfectas.
 
 **3. Las ejecutas cuando quieras.** Le das ▶ y Park te pregunta a qué conversación lo mandas:
 
 - **a la conversación donde se te ocurrió;**
 - **a otra que tengas abierta;**
-- **a una conversación nueva.**
+- **a una conversación nueva** (en VS Code o en una terminal);
+- **a una cerrada**, que Park reanuda.
 
 Si esa conversación está ocupada, Park **espera a que Claude termine**. Cuando termina, el texto aparece escrito en
-la caja del chat y tú solo das Enter.
+la caja del chat y tú solo das Enter. La ventanita muestra el estado de la entrega abajo, y **Enviados** guarda lo que
+ya entregaste. Si no quieres esperar el trabajo que Claude dejó en segundo plano, **Lanzar ya** deja de esperarlo.
 
 ## Por qué te va a servir
 
@@ -93,8 +92,8 @@ Park también funciona en la terminal, con comandos (en el chat de Claude de VS 
 ```
 
 Al ejecutar un elemento eliges a dónde va: esta conversación, la relacionada, otra que tengas abierta o una nueva.
-Para una conversación nueva, Park copia el texto a tu portapapeles para que lo pegues ahí (la ventanita de VS Code
-abrirá las conversaciones directamente más adelante).
+Desde la terminal, una conversación nueva recibe el texto copiado a tu portapapeles para que lo pegues ahí (la
+ventanita de VS Code abre las conversaciones directamente).
 
 ## Lo que debes saber (sus límites)
 
@@ -120,7 +119,7 @@ lista que tú decides cuándo y dónde ejecutar.**
 
 ## Instalación
 
-Estos comandos funcionan cuando se publique la primera versión:
+**El plugin** (los comandos `/park`). Estos comandos funcionan cuando se publique la primera versión:
 
 ```
 /plugin marketplace add Juliocbm/claude-park
@@ -133,10 +132,14 @@ Para probarlo ya, desde un clon local:
 claude --plugin-dir <clon>/plugins/park
 ```
 
-La ventanita de VS Code es una extensión aparte (`.vsix`), que se publicará en los Releases de este repositorio. Es
-opcional: sin ella, Park funciona con los comandos de la terminal.
+**La ventanita de VS Code** es una extensión aparte (`.vsix`). Descarga `park-<versión>.vsix` de la página de
+[Releases](https://github.com/Juliocbm/claude-park/releases) de este repositorio (los releases aparecen cuando se
+publican; el primero llega después de la prueba en vivo) y ejecuta **Extensions: Install from VSIX…** en la paleta de
+comandos de VS Code. Es opcional: sin ella, Park funciona con los comandos de la terminal. Para abrir conversaciones y
+entregarles texto, la ventanita necesita el plugin.
 
-**Requisitos:** Claude Code 2.1.332 o posterior (la versión con la que se probó Park), en VS Code o en la terminal.
+**Requisitos:** Claude Code 2.1.332 o posterior para el plugin (la versión con la que se probó Park), en VS Code o en
+la terminal; VS Code 1.74 o posterior para la ventanita.
 
 ## Licencia
 

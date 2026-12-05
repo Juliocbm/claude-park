@@ -2,10 +2,6 @@
 
 # Park — park your ideas, Claude keeps working
 
-> 🚧 **Under construction.** The `/park` mod already works, in the terminal and in Claude Code's chat in VS Code.
-> The VS Code window (the pile on screen and the keyboard shortcut) is still being built, so those parts of this
-> README describe how it will work.
-
 ## Ever had this happen?
 
 You gave Claude a long task. While it works, something pops into your head: *"later, ask it why the login fails"*,
@@ -44,16 +40,19 @@ PARK · my-project                            [+]
  3  update the README                      ▶ ✎ ✕
 ```
 
-You can reorder, edit or delete them. They're drafts: they don't have to be perfect.
+Open it from the Park icon in the sidebar. Add an idea from anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS),
+reorder by dragging, and edit or delete them. They're drafts: they don't have to be perfect.
 
 **3. Run them whenever you want.** Hit ▶ and Park asks where to send it:
 
 - **the conversation where the idea came up;**
 - **another one you have open;**
-- **a brand-new conversation.**
+- **a brand-new conversation** (in VS Code or in a terminal);
+- **a closed one**, which Park resumes.
 
 If that conversation is busy, Park **waits for Claude to finish**. When it's done, the text appears typed in the
-chat box and you just press Enter.
+chat box and you just press Enter. The window shows the delivery status at the bottom, and **Sent** keeps what you
+already delivered. If you don't want to wait for background work Claude left running, **Run now** stops waiting for it.
 
 ## Why you'll find it useful
 
@@ -94,8 +93,8 @@ Park also works in the terminal, with commands (they work the same in VS Code's 
 ```
 
 When you run an item, you choose where it goes: this conversation, the related one, another one you have open, or a
-new one. For a new conversation, Park copies the text to your clipboard so you can paste it there (the VS Code
-window will open conversations directly later).
+new one. From the terminal, a new conversation gets the text copied to your clipboard so you can paste it there
+(the VS Code window opens conversations directly).
 
 ## What you should know (its limits)
 
@@ -121,7 +120,7 @@ list you decide when and where to run.**
 
 ## Install
 
-These commands work once the first version is published:
+**The plugin** (the `/park` commands). These work once the first version is published:
 
 ```
 /plugin marketplace add Juliocbm/claude-park
@@ -134,10 +133,13 @@ To try it now from a local clone:
 claude --plugin-dir <clone>/plugins/park
 ```
 
-The VS Code window is a separate extension (`.vsix`), published in this repository's Releases. It's optional:
-without it, Park works with the terminal commands.
+**The VS Code window** is a separate extension (`.vsix`). Download `park-<version>.vsix` from this repository's
+[Releases](https://github.com/Juliocbm/claude-park/releases) page (releases appear once published; the first one
+comes after the live test), then run **Extensions: Install from VSIX…** from VS Code's command palette. It's optional:
+without it, Park works with the terminal commands. To open and deliver to conversations, the window needs the plugin.
 
-**Requirements:** Claude Code 2.1.332 or newer (the version Park was tested with), in VS Code or in the terminal.
+**Requirements:** Claude Code 2.1.332 or newer for the plugin (the version Park was tested with), in VS Code or in the
+terminal; VS Code 1.74 or newer for the window.
 
 ## License
 
