@@ -62,6 +62,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   // Se llama al preguntar, antes de que conteste el dueño
   const onAsk: { run?: () => void } = {}
   const copy: { fails?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused' } = {}
+  // El id que da el siguiente Bash en segundo plano
+  const bash = { backgroundTaskId: 'bg1' }
 
   // El motor entrega a los hooks de fs la ruta ya resuelta, con `\` en Windows
   const key = (path: string) => path.split(BACKSLASH).join('/')
@@ -74,8 +76,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('prompt.submit', ($, e) => {
     prompts.push({ text: e.text, origin: e.origin })
     if (submit.drop !== undefined) return { drop: submit.drop }
-    // Lo que manda el dueño sale de su caja
-    if (e.origin.kind !== 'plugin' && !e.isMeta) box.text = ''
+    // Lo que manda el dueño sale de su caja (el aviso de una tarea no la toca)
+    if (e.origin.kind !== 'plugin' && e.origin.kind !== 'task-notification' && !e.isMeta) box.text = ''
     if (e.origin.kind === 'plugin' && writes.after === 'submit') writes.log = 'EBUSY: resource busy'
     return { text: e.text }
   })
@@ -102,7 +104,10 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   })
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', ($, e) => ({ text: e.answer }))
-  on('classic.Stop', ($, e) => ({}))
+  // Bash en segundo plano (`run_in_background`) contesta, como en la sonda, con el id de su tarea
+  on('tool.call', { tool: 'Bash' }, ($, e) => ({
+    result: { stdout: '', stderr: '', interrupted: false, isImage: false, ...(e.run_in_background === true ? { backgroundTaskId: bash.backgroundTaskId } : {}) }
+  }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' as const } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -156,7 +161,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk }
+  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash }
 }
 type World = ReturnType<typeof world>
 
@@ -400,9 +405,32 @@ test('session.append borra los argumentos de /park y no toca los de otro comando
 const turnStart = ($: Engine, agentId?: string) => $.turn.start({ text: 'work', turnId: 't1', agentId })
 const turnComplete = ($: Engine, reason: 'answer' | 'aborted' = 'answer') =>
   $.turn.complete({ answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId: 't1', reason })
-const stop = ($: Engine, extra: { background_tasks?: object[]; session_crons?: object[] }) =>
-  $.classic.Stop({ session_id: 's1', transcript_path: '', cwd: ROOT, hook_event_name: 'Stop', stop_hook_active: false, ...extra } as never)
-const workflow = { id: 't', type: 'workflow', status: 'running', description: '' }
+/** Claude deja un comando corriendo en segundo plano: el resultado de Bash trae `id`, el de su tarea. */
+const launch = ($: Engine, w: World, id: string, agentId?: string) => {
+  w.bash.backgroundTaskId = id
+  return $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true, agentId })
+}
+/** Un turno con respuesta que deja la tarea `id` en segundo plano. */
+const leaveInBackground = async ($: Engine, w: World, id = 'bg1') => {
+  await turnStart($)
+  await launch($, w, id)
+  await turnComplete($)
+}
+/**
+ * El aviso que manda el motor sobre la tarea `id`, como en la sonda: sin `status` es uno que no la termina
+ * (un evento de Monitor). `turnId`: llega dentro de ese turno.
+ */
+const notify = ($: Engine, id: string, status?: string, turnId?: string) => $.prompt.submit({
+  text: notice(id, status),
+  wait: false,
+  origin: { kind: 'task-notification' },
+  ...(turnId === undefined ? {} : { turnId })
+})
+const notice = (id: string, status?: string) => [
+  '<task-notification>', `<task-id>${id}</task-id>`, '<tool-use-id>toolu_01</tool-use-id>', `<output-file>C:/tmp/tasks/${id}.output</output-file>`,
+  ...(status === undefined ? ['<event>ready</event>'] : [`<status>${status}</status>`, `<summary>Background command "npm run dev" ${status}</summary>`]),
+  '</task-notification>'
+].join('\n')
 
 test('al arrancar escribe el registro de la sesión en idle, con cuenta y superficie', async ($, on) => {
   const w = world(on)
@@ -466,27 +494,47 @@ test('turn.start del lazo principal pone busy; el de un subagente no', async ($,
   expect(w.record().state).toBe('idle')
 })
 
-test('classic.Stop con tareas en segundo plano y turn.complete: background, en cualquier orden', async ($, on) => {
+test('una tarea que Claude deja en segundo plano cuenta hasta el aviso de su fin; otro aviso no la termina', async ($, on) => {
   const w = world(on)
   await start($)
   await turnStart($)
-  await stop($, { background_tasks: [workflow] })
+  // el mod devuelve lo que contestó la herramienta, sin cambiarlo
+  expect(await launch($, w, 'bg1')).toEqual({ result: { stdout: '', stderr: '', interrupted: false, isImage: false, backgroundTaskId: 'bg1' } })
+  await launch($, w, 'bg2')
   await turnComplete($)
   expect(w.record().state).toBe('background')
-  await stop($, { background_tasks: [] })
+  // un evento sin estado final, el fin de otra tarea y el mismo texto pegado por el dueño no la sacan
+  await notify($, 'bg1')
+  await notify($, 'otra', 'completed')
+  await $.prompt.submit({ text: notice('bg1', 'completed'), wait: false, origin: { kind: 'composer' } })
+  await notify($, 'bg2', 'killed')
+  await w.clock.settle()
+  expect(w.record().state).toBe('background')
+  await notify($, 'bg1', 'completed')
+  await w.clock.settle()
   expect(w.record().state).toBe('idle')
-  // al revés: turn.complete antes del Stop
-  await turnStart($)
-  await turnComplete($)
-  await stop($, { background_tasks: [workflow] })
+})
+
+test('solo cuenta lo que lanza el lazo principal; un Bash en primer plano no cuenta', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await launch($, w, 'sub1', 'a1')
+  await $.tool.call({ tool: 'Bash', command: 'git status' })
+  await w.clock.advance(5_000)
+  expect(w.record().state).toBe('idle')
+  await launch($, w, 'bg1')
+  await w.clock.advance(5_000)
   expect(w.record().state).toBe('background')
 })
 
-test('las session_crons no cuentan como segundo plano', async ($, on) => {
+test('al cerrar la sesión se olvida lo que estaba en segundo plano: la que sigue tras /clear arranca libre', async ($, on) => {
   const w = world(on)
   await start($)
-  await stop($, { session_crons: [{ id: 'c1' }], background_tasks: [] })
-  expect(w.record().state).toBe('idle')
+  await leaveInBackground($, w)
+  expect(w.record().state).toBe('background')
+  w.session.id = 's2'
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  expect(w.record('s2')).toMatchObject({ state: 'idle' })
 })
 
 test('session.end cancela lo que esperaba a esta sesión (waiting e in-box) y deja beat 0; sigue pendiente si la sesión vuelve a latir', { options: { language: 'en' } }, async ($, on) => {
@@ -733,7 +781,7 @@ test('un comando del dueño no toca un elemento de texto que está en la caja', 
   expect(w.events().map(e => e.type)).toEqual(['in-box'])
 })
 
-test('con la sesión ocupada no entrega; al terminar el turno normal, sí, con Stop antes o después de turn.complete', { options: { language: 'en' } }, async ($, on) => {
+test('con la sesión ocupada no entrega; al terminar el turno con una respuesta, sí', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   writeExt(w, waitingFor(['uno', 'dos']))
   await start($)
@@ -744,18 +792,13 @@ test('con la sesión ocupada no entrega; al terminar el turno normal, sí, con S
   await w.clock.advance(POLL)
   expect(w.reads.log).toBe(reads)
   expect(w.fills).toEqual([])
-  // sin esperar a la siguiente vuelta: entrega el hook que cierra el turno (R17: el turno es normal con su Stop)
+  // sin esperar a la siguiente vuelta: entrega el hook que cierra el turno (R23)
   await turnComplete($)
   await w.clock.settle()
-  expect(w.fills).toEqual([])
-  await stop($, { background_tasks: [] })
-  await w.clock.settle()
   expect(w.fills).toEqual(['uno'])
-  // el dueño lo manda y empieza otro turno; ahora el Stop llega antes
+  // el dueño lo manda y empieza otro turno: el siguiente llega cuando ese termina
   await owner($, 'uno')
   await turnStart($)
-  await w.clock.settle()
-  await stop($, { background_tasks: [] })
   await w.clock.settle()
   expect(w.fills).toEqual(['uno'])
   await turnComplete($)
@@ -763,11 +806,64 @@ test('con la sesión ocupada no entrega; al terminar el turno normal, sí, con S
   expect(w.fills).toEqual(['uno', 'dos'])
 })
 
+test('un turno que deja un Bash en segundo plano no entrega; tras el aviso de su fin, el turno que termina con respuesta entrega', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await leaveInBackground($, w, 'bgercgl8q')
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  // un aviso que no termina la tarea (un evento de Monitor) la deja esperando
+  await notify($, 'bgercgl8q')
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  // el aviso de fin abre su propio turno: `next(e)` resuelve con ese turno ya empezado
+  await turnStart($)
+  await notify($, 'bgercgl8q', 'completed', 't1')
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('el aviso de fin con la sesión libre entrega sin esperar la siguiente vuelta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await leaveInBackground($, w)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  await notify($, 'bg1', 'failed')
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+  expect(w.record().state).toBe('idle')
+})
+
+test('tras un turno cortado con Esc no entrega hasta que otro turno del lazo principal termine con respuesta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await turnStart($)
+  await turnComplete($, 'aborted')
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  // la respuesta de un subagente no cuenta
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer', agentId: 'a1' })
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  await turnStart($)
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+})
+
 test('con trabajo en segundo plano no entrega; tras un now del elemento, sí; la línea de estado lo cuenta', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   writeExt(w, waitingFor(['uno']))
   await start($)
-  await stop($, { background_tasks: [workflow] })
+  await leaveInBackground($, w)
   await w.clock.advance(POLL)
   expect(w.fills).toEqual([])
   expect(w.statuses.at(-1)).toBe(t('en', 'statusLine', { count: 1, waiting: 1 }))
@@ -1142,7 +1238,7 @@ test('now N solo vale sobre un elemento en espera; sobre uno pendiente responde 
   expect((await park($, 'now 1')).text).toBe(t('en', 'notFound', { n: 1 }))
   expect(w.files.get(LOG)).toBe(before)
   // en espera de esta sesión, que sigue con trabajo en segundo plano: now lo suelta y se entrega
-  await stop($, { background_tasks: [workflow] })
+  await leaveInBackground($, w)
   w.answers.push(t('en', 'ask.thisSession'))
   await park($, 'run 1')
   await w.clock.settle()
@@ -1202,7 +1298,7 @@ test('en modo send, now sobre un elemento en espera termina enviado y sin cancel
   const w = world(on)
   await start($)
   await park($, 'uno')
-  await stop($, { background_tasks: [workflow] })
+  await leaveInBackground($, w)
   w.answers.push(t('en', 'ask.thisSession'))
   await park($, 'run 1')
   await w.clock.settle()
@@ -1216,7 +1312,7 @@ test('cancel sobre un elemento en espera lo devuelve a pendiente', { options: { 
   const w = world(on)
   writeExt(w, waitingFor(['uno']))
   await start($)
-  await stop($, { background_tasks: [workflow] })
+  await leaveInBackground($, w)
   expect((await park($, 'cancel 1')).text).toBe(t('en', 'cancelled', { n: 1 }))
   expect(types(w)).toEqual(['cancel x-ext:0'])
 })

@@ -7,12 +7,13 @@
 // - La pila vive en ~/.park/, un archivo por escritor (store.js).
 import type { EngineInterface, Register } from 'claude-code'
 
+import { backgroundIdFrom, isTerminalStatus, parseTaskNotification } from '../src/core/background.js'
 import { matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive, openSessions } from '../src/core/sessions.js'
 import { createStore } from '../src/core/store.js'
-import { initialTurn, onStop, onTurnComplete, onTurnStart, type TurnState } from '../src/core/turn.js'
+import { initialTurn, onTurnComplete, onTurnStart, type TurnState } from '../src/core/turn.js'
 import { resolveLanguage, t, type Lang } from '../src/core/i18n.js'
 import { normalizeRoot, workspaceSlug } from '../src/core/workspace.js'
 
@@ -49,17 +50,18 @@ export let store: Store
 // Nombre de la sesión: lo llena la Tarea 8 (primera línea del primer mensaje del dueño)
 export let sessionName = ''
 export let account = 'default'
-// Estado de la sesión, que fijan los hooks de turno (la Tarea 9 decide con ellos cuándo entregar)
+// Estado de la sesión, que fijan los hooks de turno del lazo principal (R23)
 export let busy = false
-export let background = 0
 export let lastTurnNormal = true
+// Las tareas que Claude dejó en segundo plano en esta sesión y aún no avisaron su fin. Solo en
+// memoria: si el mod se recarga mientras corren, se olvidan.
+const backgroundTasks = new Set<string>()
 
 function applyTurn (turn: TurnState): void {
   busy = turn.busy
-  background = turn.background
   lastTurnNormal = turn.lastTurnNormal
 }
-const currentTurn = (): TurnState => ({ busy, background, lastTurnNormal })
+const currentTurn = (): TurnState => ({ busy, lastTurnNormal })
 
 // Lo que `writeBeat` y `tryDeliver` necesitan de la sesión abierta. El motor no deja guardar `$`
 // en una variable (como con `fs` en el almacén): se guardan cierres que lo llaman.
@@ -149,9 +151,11 @@ export const register: Register = (on, options) => {
   })
 
   // Lo que manda el dueño: el nombre de la sesión, si al arrancar no había, y el destino del
-  // elemento que estaba en su caja
+  // elemento que estaba en su caja. El aviso de que terminó una tarea en segundo plano la saca de
+  // la cuenta; se mira cuando `next(e)` resolvió, con el turno que abre el aviso ya empezado.
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)
+    if (e.origin.kind === 'task-notification') await endBackground(e.text)
     if (!e.isMeta && e.command === undefined && OWNER_ORIGINS.has(e.origin.kind)) {
       if (sessionName === '') {
         sessionName = nameOf(e.text)
@@ -195,13 +199,17 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // Las tareas en segundo plano: las `session_crons` no cuentan. Su orden con `turn.complete` no
-  // está documentado, así que ninguno de los dos hooks depende del otro.
-  on('classic.Stop', async ($, e, next) => {
-    applyTurn(onStop(currentTurn(), e.background_tasks?.length ?? 0))
+  // Lo que el lazo principal deja corriendo en segundo plano: el id de la tarea viene en lo que
+  // contestó la herramienta, que se devuelve tal cual. Sin escribir el latido: la sesión sigue
+  // ocupada en el turno que lanzó la tarea, y el latido siguiente lo cuenta.
+  on('tool.call', async ($, e, next) => {
     const result = await next(e)
-    await beatSafely()
-    void tryDeliver()
+    if (e.agentId === undefined) {
+      try {
+        const id = backgroundIdFrom(e.tool, result)
+        if (id !== null) backgroundTasks.add(id)
+      } catch {}
+    }
     return result
   })
 
@@ -229,6 +237,8 @@ export const register: Register = (on, options) => {
       stopTimers()
       closed = true
       await enqueue(() => saveRecord(0))
+      // La sesión que sigue (tras /clear o /resume) no hereda lo que esta dejó en segundo plano
+      backgroundTasks.clear()
     }
     const result = await next(e)
     if (closing) {
@@ -334,7 +344,7 @@ function enqueue (job: () => Promise<void>): Promise<void> {
 
 async function saveRecord (beat: number): Promise<void> {
   if (host === undefined) return
-  const sessionState: SessionState = busy ? 'busy' : background > 0 ? 'background' : 'idle'
+  const sessionState: SessionState = busy ? 'busy' : backgroundTasks.size > 0 ? 'background' : 'idle'
   account = accountLabel(await host.configDir())
   const surface = (await host.surface()) ?? 'terminal'
   await store.saveSession({ v: 1, id: sessionId, slug, root, name: sessionName, account, surface, state: sessionState, beat })
@@ -349,6 +359,14 @@ function nameOf (text: string): string {
 function nameFromMessages (messages: { role: string; text: string; toolResults?: unknown[] }[]): string {
   const first = messages.find(m => m.role === 'user' && (m.toolResults?.length ?? 0) === 0 && m.text.trim() !== '' && !NOT_OWNER_TEXT.test(m.text.trim()))
   return first === undefined ? '' : nameOf(first.text)
+}
+
+/** Un aviso con estado final saca su tarea de la cuenta; si era la última, la sesión puede recibir. */
+async function endBackground (text: string): Promise<void> {
+  const notice = parseTaskNotification(text)
+  if (notice === null || !isTerminalStatus(notice.status) || !backgroundTasks.delete(notice.id)) return
+  await beatSafely()
+  void tryDeliver()
 }
 
 /**
@@ -384,7 +402,7 @@ async function deliverNext (): Promise<void> {
   const { items } = await pile()
   // Lo que ya no espera puede volver a avisar si vuelve a esperar
   for (const id of warned) if (!items.some(item => item.id === id && item.status === 'waiting')) warned.delete(id)
-  const item = pickDelivery(items, sessionId, currentTurn())
+  const item = pickDelivery(items, sessionId, { ...currentTurn(), background: backgroundTasks.size })
   if (item === null) return showStatus(items)
   const n = items.indexOf(item) + 1
   if (settings.delivery === 'send') await send(item, n)
