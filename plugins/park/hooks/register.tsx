@@ -13,6 +13,7 @@ import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive, openSessions } from '../src/core/sessions.js'
 import { createStore } from '../src/core/store.js'
+import { titlesFromTranscript } from '../src/core/title.js'
 import { initialTurn, onTurnComplete, onTurnStart, type TurnState } from '../src/core/turn.js'
 import { resolveLanguage, t, type Lang } from '../src/core/i18n.js'
 import { normalizeRoot, workspaceSlug } from '../src/core/workspace.js'
@@ -21,8 +22,12 @@ type Engine = EngineInterface
 type Store = ReturnType<typeof createStore>
 type SessionState = 'busy' | 'background' | 'idle'
 type SessionRecord = { id: string; name: string; state: SessionState; beat: number }
-// La longitud máxima del nombre de la sesión, que sale del primer mensaje del dueño
+// La longitud máxima del nombre de la sesión cuando sale del primer mensaje del dueño
 const NAME_MAX = 40
+// El título de la pestaña se busca en este final de la conversación (bytes), al abrir la sesión y en
+// el latido, como mucho cada `TITLE_EVERY_MS`: la conversación puede pesar decenas de MB
+const TITLE_TAIL_BYTES = 65_536
+const TITLE_EVERY_MS = 30_000
 // Un bloque `<etiqueta>…</etiqueta>` al principio de una línea: lo que el motor o una extensión
 // ponen en un mensaje del dueño (el registro de un comando, un recordatorio, `<browser_instruction>`)
 const TAGGED_BLOCK = /^[ \t]*<([A-Za-z][\w:.-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gm
@@ -48,7 +53,8 @@ export let settings: { delivery: 'box' | 'send'; language: 'auto' | Lang } = { d
 export let lang: Lang = 'en'
 export let sessionId = ''
 export let store: Store
-// Nombre de la sesión: lo llena la Tarea 8 (primera línea del primer mensaje del dueño)
+// Nombre de la sesión, como el título de su pestaña (W11): el último título que puso el dueño
+// (`/rename`), si no el automático, si no la primera línea de su primer mensaje
 export let sessionName = ''
 export let account = 'default'
 // Estado de la sesión, que fijan los hooks de turno del lazo principal (R23)
@@ -78,6 +84,9 @@ let host: {
   runCommand: (command: string, args: string) => Promise<unknown>
   commandNames: () => Promise<string[]>
   agents: () => Promise<{ id: string; status: string }[]>
+  transcriptPath: () => Promise<string>
+  fileSize: (path: string) => Promise<number>
+  readRange: (path: string, offset: number, length: number) => Promise<string>
   toast: (text: string) => void
   status: (text: string) => void
   debug: (text: string) => void
@@ -107,6 +116,12 @@ const unsaved: { type: string; id: string; data: object; at: number; n: number }
 let saveWarned = false
 // La línea de estado mostrada: solo se vuelve a fijar cuando cambia
 let shownStatus: string | undefined
+// Lo que da el nombre de la sesión: los títulos vistos en su conversación (se quedan aunque el final
+// que se lee ya no los traiga) y la primera línea del dueño; cuándo se leyó la conversación por última vez
+let customTitle: string | null = null
+let aiTitle: string | null = null
+let firstLineName = ''
+let titleReadAt: number | undefined
 // Los ids, en orden, de la última `/park list` que mostró esta sesión (más lo que aparcó después): los
 // números de los comandos van con ella (R30). Sin lista mostrada, van con la pila de ahora.
 let shownIds: string[] | undefined
@@ -135,6 +150,9 @@ export const register: Register = (on, options) => {
       runCommand: (command: string, args: string) => $.command.run({ command, args }),
       commandNames: async () => (await $.command.list()).map(command => command.name),
       agents: () => $.agent.list(),
+      transcriptPath: async () => (await $.session.info()).transcriptPath,
+      fileSize: async (path: string) => (await $.fs.stat(path)).size,
+      readRange: (path: string, offset: number, length: number) => $.fs.read(path, { offset, length }),
       toast: (text: string) => $.ui.toast(text),
       status: (text: string) => $.ui.status(text),
       debug: (text: string) => $.ui.log(text, { to: 'debug' })
@@ -170,9 +188,12 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     await endBackground(e.text)
     if (!e.isMeta && e.command === undefined && OWNER_ORIGINS.has(e.origin.kind)) {
-      if (sessionName === '') {
-        sessionName = nameOf(e.text)
-        if (sessionName !== '') await beatSafely()
+      if (firstLineName === '') {
+        firstLineName = nameOf(e.text)
+        if (firstLineName !== '') {
+          updateName()
+          await beatSafely()
+        }
       }
       // Solo lo que entró: un mensaje rechazado no saca nada de la caja
       if (result.drop === undefined) void serial(() => settleBox(e.text, false))
@@ -327,8 +348,44 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
     root
   })
   account = accountLabel(await $.env.get('CLAUDE_CONFIG_DIR'))
-  // Si todavía no se puede leer la conversación, el nombre sale del primer `prompt.submit`
-  sessionName = nameFromMessages(await $.session.messages().catch(() => []))
+  // Si todavía no se puede leer la conversación, la primera línea sale del primer `prompt.submit`
+  firstLineName = nameFromMessages(await $.session.messages().catch(() => []))
+  // Los títulos son de la conversación de esta sesión: los de la anterior (antes de /clear) no siguen.
+  // El latido que sigue a la apertura los busca.
+  customTitle = null
+  aiTitle = null
+  titleReadAt = undefined
+  updateName()
+}
+
+/** El nombre de la sesión con lo que se sabe ahora (W11). */
+function updateName (): void {
+  sessionName = customTitle ?? aiTitle ?? firstLineName
+}
+
+/**
+ * Busca el título de la pestaña en el final de la conversación (W11), en el latido: en el primero tras
+ * abrir la sesión y después como mucho cada `TITLE_EVERY_MS`. Si no se puede leer (una sesión nueva
+ * aún no tiene archivo) o el final no trae un título, se quedan los que ya se habían visto.
+ */
+async function refreshTitle (): Promise<void> {
+  if (host === undefined) return
+  const now = await host.now()
+  if (titleReadAt !== undefined && now - titleReadAt < TITLE_EVERY_MS) return
+  titleReadAt = now
+  try {
+    const path = await host.transcriptPath()
+    if (path !== '') {
+      const size = await host.fileSize(path)
+      const offset = Math.max(0, size - TITLE_TAIL_BYTES)
+      if (size > offset) {
+        const found = titlesFromTranscript(await host.readRange(path, offset, size - offset))
+        customTitle = found.custom ?? customTitle
+        aiTitle = found.ai ?? aiTitle
+      }
+    }
+  } catch {}
+  updateName()
 }
 
 /** 8 caracteres al azar en base 36, nuevos cada vez que se abre una sesión (R31). */
@@ -353,7 +410,9 @@ function stopTimers (): void {
 /** Cada `BEAT_MS` y en cada cambio de estado: el registro de la sesión con la hora de ahora. */
 export function writeBeat (): Promise<void> {
   return enqueue(async () => {
-    if (!closed && host !== undefined) await saveRecord(await host.now())
+    if (closed || host === undefined) return
+    await refreshTitle()
+    if (!closed) await saveRecord(await host.now())
   })
 }
 

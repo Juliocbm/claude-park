@@ -47,7 +47,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const commands: { name: string; description: string; argumentHint?: string; immediate?: true }[] = []
   const settings: Record<string, unknown> = {}
   // Lo que cambia entre pruebas: el id de la sesión (cambia con /clear), la raíz, su conversación y la superficie
-  const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[] }
+  const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[], transcriptPath: '' }
   // La caja del chat y lo que la sesión recibe: lo escrito en la caja, los mensajes, los comandos, los avisos y la línea de estado
   // `typeAfterRead`: lo que el dueño teclea justo después de que el mod lee la caja
   const box = { text: '', typeAfterRead: '' }
@@ -64,8 +64,9 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const writes: { log?: string; after?: 'submit' | 'fill' } = {}
   const toasts: string[] = []
   const statuses: (string | undefined)[] = []
-  // Cuántas veces se listó la carpeta de registros de la pila, y cada archivo leído
-  const reads = { log: 0, files: [] as string[] }
+  // Cuántas veces se listó la carpeta de registros de la pila, cada archivo leído y los trozos pedidos
+  // (`offset`/`length`); `deny`: los archivos cuya lectura falla
+  const reads = { log: 0, files: [] as string[], ranges: [] as { path: string; offset?: number; length?: number }[], deny: new Set<string>() }
   // `$.ui.ask` (un `tool.call` de AskUserQuestion): lo que se preguntó y las respuestas que da el dueño, en orden
   // (un texto es la etiqueta o lo escrito en «Other»; `null`, cerrar el diálogo). `$.ui.copy`: lo copiado.
   const asks: { question: string; options: string[] }[] = []
@@ -133,7 +134,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     ? { deny: 'agents down' }
     : { value: agent.list.map(({ id, status }) => ({ id, status, description: 'review', type: 'general-purpose', kind: 'local_agent' })) as never })
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
-  on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' as const } }))
+  on('session.info', () => ({ value: { transcriptPath: session.transcriptPath, platform: 'windows' as const } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('settings.read', () => ({ value: settings }))
   on('command.register', ($, e) => {
@@ -170,8 +171,21 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('fs.exists', ($, e) => ({ value: files.has(key(e.path)) || isDir(key(e.path)) }))
   on('fs.read', ($, e) => {
     reads.files.push(key(e.path))
+    if (reads.deny.has(key(e.path))) return { deny: `EACCES: ${e.path}` }
     const text = files.get(key(e.path))
-    return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
+    if (text === undefined) return { deny: `ENOENT: ${e.path}` }
+    if (e.offset === undefined && e.length === undefined) return { value: text }
+    // Como el motor: solo esos bytes del archivo
+    reads.ranges.push({ path: key(e.path), offset: e.offset, length: e.length })
+    const bytes = new TextEncoder().encode(text)
+    const from = e.offset ?? 0
+    return { value: new TextDecoder().decode(bytes.slice(from, e.length === undefined ? undefined : from + e.length)) }
+  })
+  on('fs.stat', ($, e) => {
+    const text = files.get(key(e.path))
+    return text === undefined
+      ? { deny: `stat failed: ENOENT` }
+      : { value: { kind: 'file' as const, size: new TextEncoder().encode(text).length, mtimeMs: stamps.get(key(e.path)) ?? 0, isLink: false } }
   })
   on('fs.write', ($, e) => {
     if (writes.log !== undefined && key(e.path).startsWith(`${WS}/log/`)) return { deny: writes.log }
@@ -1815,4 +1829,114 @@ test('R30: tras una lista, los avisos de entrega dicen el número de esa lista, 
   expect(w.toasts.at(-1)).toBe(t('en', 'toast.inBox', { n: 3 }))
   expect((await park($, 'cancel 3')).text).toBe(t('en', 'cancelled', { n: 3 }))
   expect(types(w).at(-1)).toBe('cancel x-ext:2')
+})
+
+// W11: el nombre de la sesión sigue al título de su pestaña, que sale del final de su conversación
+const TRANSCRIPT = String.raw`C:\Users\tester\.claude\projects\demo\s1.jsonl`
+const TRANSCRIPT_KEY = 'C:/Users/tester/.claude/projects/demo/s1.jsonl'
+const customRow = (title: string) => JSON.stringify({ type: 'custom-title', customTitle: title, sessionId: 's1' })
+const aiRow = (title: string) => JSON.stringify({ type: 'ai-title', aiTitle: title, sessionId: 's1' })
+const chatRow = (text: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: text }, sessionId: 's1' })
+const rows = (...lines: string[]) => lines.join('\n') + '\n'
+
+test('W11: el nombre es el último custom-title aunque venga un ai-title después; lo aparcado lo lleva y un prompt no lo cambia', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'This session is being continued from a previous conversation', toolUses: [] }]
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(customRow('viejo'), chatRow('hola'), customRow('Estado del proyecto'), aiRow('Revisión del backlog')))
+  await start($)
+  expect(w.record().name).toBe('Estado del proyecto')
+  await park($, 'idea')
+  expect(w.log()).toContain('"related":{"session":"s1","name":"Estado del proyecto","account":"default"}')
+  await $.prompt.submit({ text: 'otra cosa', wait: false, origin: { kind: 'composer' } })
+  expect(w.record().name).toBe('Estado del proyecto')
+})
+
+test('W11: con título, la primera línea del primer prompt del dueño queda de respaldo y no cambia el nombre', async ($, on) => {
+  const w = world(on)
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(aiRow('Título de la pestaña')))
+  await start($)
+  expect(w.record().name).toBe('Título de la pestaña')
+  await $.prompt.submit({ text: 'arreglar el login', wait: false, origin: { kind: 'composer' } })
+  expect(w.record().name).toBe('Título de la pestaña')
+})
+
+test('W11: sin custom-title, el último ai-title; sin títulos, sin conversación o sin su archivo, la primera línea del dueño', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'arreglar el login', toolUses: [] }]
+  // una sesión que no guarda conversación en esta máquina
+  await start($)
+  expect(w.record().name).toBe('arreglar el login')
+  // una sesión nueva: su conversación todavía no existe
+  w.session.transcriptPath = TRANSCRIPT
+  await start($)
+  expect(w.record().name).toBe('arreglar el login')
+  w.files.set(TRANSCRIPT_KEY, rows(chatRow('arreglar el login')))
+  await start($)
+  expect(w.record().name).toBe('arreglar el login')
+  w.files.set(TRANSCRIPT_KEY, rows(aiRow('Uno'), chatRow('x'), aiRow('Login roto')))
+  await start($)
+  expect(w.record().name).toBe('Login roto')
+})
+
+test('W11: el latido vuelve a leer el título como mucho cada 30 s; si la lectura falla o el final ya no trae título, el nombre se queda', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'primera línea', toolUses: [] }]
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(aiRow('Primero')))
+  const readsOf = () => w.reads.files.filter(file => file === TRANSCRIPT_KEY).length
+  await start($)
+  expect(w.record().name).toBe('Primero')
+  expect(readsOf()).toBe(1)
+  w.files.set(TRANSCRIPT_KEY, rows(aiRow('Primero'), aiRow('Segundo')))
+  // cinco latidos y un turno: todavía no
+  await w.clock.advance(25_000)
+  await turnStart($)
+  await turnComplete($)
+  expect(readsOf()).toBe(1)
+  expect(w.record().name).toBe('Primero')
+  // a los 30 s de la lectura anterior
+  await w.clock.advance(5_000)
+  expect(readsOf()).toBe(2)
+  expect(w.record().name).toBe('Segundo')
+  // una lectura que falla deja el nombre, sin romper el latido
+  w.reads.deny.add(TRANSCRIPT_KEY)
+  w.files.set(TRANSCRIPT_KEY, rows(aiRow('Tercero')))
+  await w.clock.advance(30_000)
+  expect(readsOf()).toBe(3)
+  expect(w.record()).toMatchObject({ name: 'Segundo', beat: 61_000 })
+  // un final sin títulos (la conversación siguió) tampoco lo cambia
+  w.reads.deny.clear()
+  w.files.set(TRANSCRIPT_KEY, rows(chatRow('mucho trabajo')))
+  await w.clock.advance(30_000)
+  expect(readsOf()).toBe(4)
+  expect(w.record().name).toBe('Segundo')
+})
+
+test('W11: de una conversación grande lee solo los últimos 64 KiB, aunque corten una línea', async ($, on) => {
+  const w = world(on)
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(customRow('Fuera de la ventana'), chatRow('x'.repeat(70_000)), aiRow('Dentro de la ventana')))
+  const size = new TextEncoder().encode(w.files.get(TRANSCRIPT_KEY) ?? '').length
+  await start($)
+  expect(w.reads.ranges).toEqual([{ path: TRANSCRIPT_KEY, offset: size - 65_536, length: 65_536 }])
+  expect(w.record().name).toBe('Dentro de la ventana')
+})
+
+test('W11: tras /clear la sesión nueva toma el título de su propia conversación, no el de la anterior', async ($, on) => {
+  const w = world(on)
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(customRow('Sesión vieja')))
+  await start($)
+  expect(w.record('s1').name).toBe('Sesión vieja')
+  w.session.id = 's2'
+  w.session.transcriptPath = String.raw`C:\Users\tester\.claude\projects\demo\s2.jsonl`
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  expect(w.record('s1')).toMatchObject({ name: 'Sesión vieja', beat: 0 })
+  expect(w.record('s2').name).toBe('')
+  w.files.set('C:/Users/tester/.claude/projects/demo/s2.jsonl', rows(aiRow('Sesión nueva')))
+  await w.clock.advance(30_000)
+  expect(w.record('s2').name).toBe('Sesión nueva')
+  expect(w.record('s1').name).toBe('Sesión vieja')
 })
