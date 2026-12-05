@@ -64,6 +64,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const copy: { fails?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused' } = {}
   // El id que da el siguiente Bash en segundo plano
   const bash = { backgroundTaskId: 'bg1' }
+  // El id que da el siguiente Agent en segundo plano, y los agentes que lista `$.agent.list()` (`listFails`: rechaza)
+  const agent = { id: 'a21e', list: [] as { id: string; status: string }[], listFails: false }
 
   // El motor entrega a los hooks de fs la ruta ya resuelta, con `\` en Windows
   const key = (path: string) => path.split(BACKSLASH).join('/')
@@ -108,6 +110,13 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('tool.call', { tool: 'Bash' }, ($, e) => ({
     result: { stdout: '', stderr: '', interrupted: false, isImage: false, ...(e.run_in_background === true ? { backgroundTaskId: bash.backgroundTaskId } : {}) }
   }))
+  // Un Agent en segundo plano contesta `async_launched` con su agentId
+  on('tool.call', { tool: 'Agent' }, () => ({
+    result: { status: 'async_launched', agentId: agent.id, description: 'review', prompt: 'review', outputFile: '' } as never
+  }))
+  on('agent.list', () => agent.listFails
+    ? { deny: 'agents down' }
+    : { value: agent.list.map(({ id, status }) => ({ id, status, description: 'review', type: 'general-purpose', kind: 'local_agent' })) as never })
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' as const } }))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -161,7 +170,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash }
+  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash, agent }
 }
 type World = ReturnType<typeof world>
 
@@ -532,16 +541,93 @@ test('una tarea que Claude deja en segundo plano cuenta hasta el aviso de su fin
   await launch($, w, 'bg2')
   await turnComplete($)
   expect(w.record().state).toBe('background')
-  // un evento sin estado final, el fin de otra tarea y el mismo texto pegado por el dueño no la sacan
+  // un evento sin estado final y el fin de otra tarea no la sacan
   await notify($, 'bg1')
   await notify($, 'otra', 'completed')
-  await $.prompt.submit({ text: notice('bg1', 'completed'), wait: false, origin: { kind: 'composer' } })
   await notify($, 'bg2', 'killed')
   await w.clock.settle()
   expect(w.record().state).toBe('background')
   await notify($, 'bg1', 'completed')
   await w.clock.settle()
   expect(w.record().state).toBe('idle')
+})
+
+test('R27: el aviso de fin que llega pegado al mensaje del dueño (dentro de un recordatorio) saca la tarea y entrega', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await leaveInBackground($, w, 'a21e')
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  await owner($, `listo\n<system-reminder>\nA background task finished.\n${notice('a21e', 'completed')}\n</system-reminder>`)
+  await w.clock.settle()
+  expect(w.record().state).toBe('idle')
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('R27: dos avisos de fin en un mismo texto sacan las dos tareas', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turnStart($)
+  await launch($, w, 'bg1')
+  await launch($, w, 'bg2')
+  await turnComplete($)
+  expect(w.record().state).toBe('background')
+  await $.prompt.submit({ text: `${notice('bg1', 'completed')}\n${notice('bg2', 'failed')}`, wait: false, origin: { kind: 'task-notification' } })
+  await w.clock.settle()
+  expect(w.record().state).toBe('idle')
+})
+
+/** Claude deja un agente en segundo plano: el resultado del Agent trae `async_launched` y su agentId. */
+const launchAgent = async ($: Engine, w: World, id: string) => {
+  w.agent.id = id
+  await turnStart($)
+  await $.tool.call({ tool: 'Agent', description: 'review', prompt: 'review the branch' })
+  await turnComplete($)
+}
+
+test('R27: un agente que $.agent.list() da por terminado sale de la cuenta antes de entregar; uno que no aparece, no', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await launchAgent($, w, 'a21e')
+  expect(w.record().state).toBe('background')
+  // corriendo, esperando su propio trabajo, o ya fuera de la lista (el motor lo quita segundos después de terminar): sigue esperando
+  w.agent.list = [{ id: 'a21e', status: 'running' }]
+  await w.clock.advance(POLL)
+  w.agent.list = [{ id: 'a21e', status: 'waiting' }]
+  await w.clock.advance(POLL)
+  w.agent.list = []
+  await w.clock.advance(POLL)
+  // si la lista falla, tampoco
+  w.agent.list = [{ id: 'a21e', status: 'completed' }]
+  w.agent.listFails = true
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  expect(w.record().state).toBe('background')
+  w.agent.listFails = false
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.record().state).toBe('idle')
+})
+
+test('R27: la lista de agentes no saca una tarea que no lanzó un agente, aunque lleve su mismo id', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  await leaveInBackground($, w, 'bg1')
+  await launchAgent($, w, 'a1')
+  w.agent.list = [{ id: 'a1', status: 'running' }, { id: 'bg1', status: 'completed' }]
+  await w.clock.advance(POLL)
+  w.agent.list = [{ id: 'a1', status: 'completed' }, { id: 'bg1', status: 'completed' }]
+  await w.clock.advance(POLL)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  expect(w.record().state).toBe('background')
+  // el aviso del Bash sí lo saca
+  await notify($, 'bg1', 'completed')
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
 })
 
 test('solo cuenta lo que lanza el lazo principal; un Bash en primer plano no cuenta', async ($, on) => {

@@ -7,7 +7,7 @@
 // - La pila vive en ~/.park/, un archivo por escritor (store.js).
 import type { EngineInterface, Register } from 'claude-code'
 
-import { backgroundIdFrom, isTerminalStatus, parseTaskNotification } from '../src/core/background.js'
+import { backgroundTaskFrom, isEndedAgentStatus, isTerminalStatus, parseTaskNotifications } from '../src/core/background.js'
 import { matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
@@ -57,6 +57,8 @@ export let lastTurnNormal = true
 // Las tareas que Claude dejó en segundo plano en esta sesión y aún no avisaron su fin. Solo en
 // memoria: si el mod se recarga mientras corren, se olvidan.
 const backgroundTasks = new Set<string>()
+// Las de `backgroundTasks` que son agentes: `$.agent.list()` dice cuándo terminaron, si su aviso no llegó (R27)
+const agentTasks = new Set<string>()
 
 function applyTurn (turn: TurnState): void {
   busy = turn.busy
@@ -75,6 +77,7 @@ let host: {
   submit: (text: string) => Promise<{ drop?: string }>
   runCommand: (command: string, args: string) => Promise<unknown>
   commandNames: () => Promise<string[]>
+  agents: () => Promise<{ id: string; status: string }[]>
   toast: (text: string) => void
   status: (text: string) => void
   debug: (text: string) => void
@@ -124,6 +127,7 @@ export const register: Register = (on, options) => {
       // Como si el dueño hubiera tecleado `/command args`
       runCommand: (command: string, args: string) => $.command.run({ command, args }),
       commandNames: async () => (await $.command.list()).map(command => command.name),
+      agents: () => $.agent.list(),
       toast: (text: string) => $.ui.toast(text),
       status: (text: string) => $.ui.status(text),
       debug: (text: string) => $.ui.log(text, { to: 'debug' })
@@ -153,10 +157,11 @@ export const register: Register = (on, options) => {
 
   // Lo que manda el dueño: el nombre de la sesión, si al arrancar no había, y el destino del
   // elemento que estaba en su caja. El aviso de que terminó una tarea en segundo plano la saca de
-  // la cuenta; se mira cuando `next(e)` resolvió, con el turno que abre el aviso ya empezado.
+  // la cuenta, llegue solo o pegado a otro mensaje (el del dueño, dentro de un recordatorio: R27);
+  // se mira cuando `next(e)` resolvió, con el turno que abre el aviso ya empezado.
   on('prompt.submit', async ($, e, next) => {
     const result = await next(e)
-    if (e.origin.kind === 'task-notification') await endBackground(e.text)
+    await endBackground(e.text)
     if (!e.isMeta && e.command === undefined && OWNER_ORIGINS.has(e.origin.kind)) {
       if (sessionName === '') {
         sessionName = nameOf(e.text)
@@ -207,8 +212,11 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (e.agentId === undefined) {
       try {
-        const id = backgroundIdFrom(e.tool, result)
-        if (id !== null) backgroundTasks.add(id)
+        const task = backgroundTaskFrom(e.tool, result)
+        if (task !== null) {
+          backgroundTasks.add(task.id)
+          if (task.agent) agentTasks.add(task.id)
+        }
       } catch {}
     }
     return result
@@ -240,6 +248,7 @@ export const register: Register = (on, options) => {
       await enqueue(() => saveRecord(0))
       // La sesión que sigue (tras /clear o /resume) no hereda lo que esta dejó en segundo plano
       backgroundTasks.clear()
+      agentTasks.clear()
     }
     const result = await next(e)
     if (closing) {
@@ -370,12 +379,36 @@ function nameFromMessages (messages: { role: string; text: string; toolResults?:
   return ''
 }
 
-/** Un aviso con estado final saca su tarea de la cuenta; si era la última, la sesión puede recibir. */
+/** Cada aviso con estado final saca su tarea de la cuenta; si era la última, la sesión puede recibir. */
 async function endBackground (text: string): Promise<void> {
-  const notice = parseTaskNotification(text)
-  if (notice === null || !isTerminalStatus(notice.status) || !backgroundTasks.delete(notice.id)) return
+  let ended = false
+  for (const notice of parseTaskNotifications(text)) {
+    if (isTerminalStatus(notice.status) && endTask(notice.id)) ended = true
+  }
+  if (!ended) return
   await beatSafely()
   void tryDeliver()
+}
+
+/** Saca la tarea `id` de la cuenta; si no estaba, no hace nada. */
+function endTask (id: string): boolean {
+  agentTasks.delete(id)
+  return backgroundTasks.delete(id)
+}
+
+/**
+ * La red de seguridad de los agentes (R27): uno que `$.agent.list()` da por terminado sale de la
+ * cuenta aunque su aviso no haya llegado. No aparecer en la lista no dice nada: el motor lo quita
+ * segundos después de terminar. Si la lista falla, la cuenta sigue igual.
+ */
+async function endFinishedAgents (): Promise<void> {
+  if (agentTasks.size === 0 || host === undefined) return
+  const agents = await host.agents().catch(() => [])
+  let ended = false
+  for (const agent of agents) {
+    if (agentTasks.has(agent.id) && isEndedAgentStatus(agent.status) && endTask(agent.id)) ended = true
+  }
+  if (ended) await beatSafely()
 }
 
 /**
@@ -411,6 +444,7 @@ async function deliverNext (): Promise<void> {
   const { items } = await pile()
   // Lo que ya no espera puede volver a avisar si vuelve a esperar
   for (const id of warned) if (!items.some(item => item.id === id && item.status === 'waiting')) warned.delete(id)
+  await endFinishedAgents()
   const item = pickDelivery(items, sessionId, { ...currentTurn(), background: backgroundTasks.size })
   if (item === null) return showStatus(items)
   const n = items.indexOf(item) + 1
