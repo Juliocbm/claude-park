@@ -75,7 +75,6 @@ const TABLE = {
   'ext.dest.newVscode': [],
   'ext.dest.newTerminal': [],
   'ext.confirmRemove': ['n'],
-  'ext.copyNotSent': [],
   'ext.noNativeClaude': [],
   'ext.badge': ['count'],
   'ext.readError': [],
