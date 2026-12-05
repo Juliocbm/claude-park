@@ -1309,6 +1309,7 @@ test('run 1 hacia una sesión nueva copia el texto y no escribe run', { options:
   expect(w.copies).toEqual(['idea para otra sesión'])
   expect(w.events().map(e => e.type)).toEqual(['add'])
   expect(answer.text).toBe(t('en', 'copiedForNew', { n: 1 }))
+  expect(w.logs.at(-1)).toBe(row('en', 1, 'idea para otra sesión'))
   expect(answer.text).not.toContain('idea')
 })
 
@@ -1409,9 +1410,11 @@ test('now N solo vale sobre un elemento en espera; sobre uno pendiente responde 
   await park($, 'run 1')
   await w.clock.settle()
   expect(w.fills).toEqual([])
+  const logged = w.logs.length
   const answer = await park($, 'now 1')
   await w.clock.settle()
   expect(answer.text).toBe(t('en', 'nowSet', { n: 1 }))
+  expect(w.logs.slice(logged)).toEqual([row('en', 1, 'uno')])
   expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'now s-s1:0', 'in-box s-s1:0'])
   expect(w.fills).toEqual(['uno'])
 })
@@ -1525,4 +1528,105 @@ test('si el elemento se quita mientras se contesta a dónde va, responde notFoun
   const before = w.events().length
   expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
   expect(w.events().length).toBe(before)
+})
+
+// ── Los números van con la última lista (R30) ──────────────────────────────────
+
+const abc = [
+  { type: 'add', id: 'x-ext:0', text: 'a' },
+  { type: 'add', id: 'x-ext:1', text: 'b\nsegunda línea' },
+  { type: 'add', id: 'x-ext:2', text: 'c\nmás' },
+  { type: 'run', id: 'x-ext:1', target: 's2' },
+  { type: 'in-box', id: 'x-ext:1', session: 's2' }
+]
+
+test('R30: tras una lista, si otro escritor envió el #2, rm 2 no toca nada (ni el #3); up 3 y rm 3 van al suyo y se confirman en ui.log', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  liveSession(w, 's2', 'Otra')
+  writeExt(w, abc)
+  await start($)
+  await park($, 'list')
+  writeExt(w, [...abc, { type: 'sent', id: 'x-ext:1', session: 's2', text: 'b' }])
+  expect((await park($, 'rm 2')).text).toBe(t('en', 'notFound', { n: 2 }))
+  expect(w.events()).toEqual([])
+  const logged = w.logs.length
+  // up 3: el #3 de la lista sube un lugar en la pila de ahora
+  expect((await park($, 'up 3')).text).toBe(t('en', 'moved', { n: 3 }))
+  expect((await park($, 'rm 3')).text).toBe(t('en', 'removed', { n: 3 }))
+  expect(types(w)).toEqual(['move x-ext:2', 'remove x-ext:2'])
+  expect(w.events()[0]).toMatchObject({ before: 'x-ext:0' })
+  // la confirmación, con la primera línea, solo en ui.log (que el modelo no lee)
+  expect(w.logs.slice(logged)).toEqual([row('en', 3, 'c')])
+})
+
+test('R30: run, now, cancel y edit van con la última lista; si el elemento ya no está en un estado que aceptan responden notFound sin escribir; si lo hacen, confirman su primera línea', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  liveSession(w, 's2', 'Otra')
+  const pile = [
+    { type: 'add', id: 'x-ext:0', text: 'uno\ndetalle' },
+    { type: 'add', id: 'x-ext:1', text: 'dos' },
+    { type: 'add', id: 'x-ext:2', text: 'tres' }
+  ]
+  writeExt(w, pile)
+  await start($)
+  await park($, 'list')
+  // otro escritor manda el #2 a la caja de s2 y quita el #1
+  writeExt(w, [...pile, { type: 'run', id: 'x-ext:1', target: 's2' }, { type: 'in-box', id: 'x-ext:1', session: 's2' }, { type: 'remove', id: 'x-ext:0' }])
+  const logged = w.logs.length
+  expect((await park($, 'run 2')).text).toBe(t('en', 'notFound', { n: 2 }))
+  expect((await park($, 'now 2')).text).toBe(t('en', 'notFound', { n: 2 }))
+  expect((await park($, 'edit 1 otro texto')).text).toBe(t('en', 'notFound', { n: 1 }))
+  expect((await park($, 'now 3')).text).toBe(t('en', 'notFound', { n: 3 }))
+  expect(w.asks).toEqual([])
+  expect(w.events()).toEqual([])
+  expect(w.logs.slice(logged)).toEqual([])
+  expect((await park($, 'cancel 2')).text).toBe(t('en', 'cancelled', { n: 2 }))
+  expect((await park($, 'edit 2 dos corregido')).text).toBe(t('en', 'edited', { n: 2 }))
+  w.answers.push(t('en', 'ask.thisSession'))
+  expect((await park($, 'run 3')).text).toBe(t('en', 'queued', { n: 3 }))
+  expect(w.asks[0]?.question).toBe(t('en', 'ask.where', { n: 3 }))
+  expect(types(w).slice(0, 3)).toEqual(['cancel x-ext:1', 'edit x-ext:1', 'run x-ext:2'])
+  expect(w.logs.slice(logged)).toEqual([row('en', 2, 'dos'), row('en', 2, 'dos'), row('en', 3, 'tres')])
+})
+
+test('R30: run sin número ofrece los números de la última lista que se pueden ejecutar', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const pile = ['a', 'b', 'c', 'd'].map((text, i) => ({ type: 'add', id: `x-ext:${i}`, text }))
+  writeExt(w, pile)
+  await start($)
+  await park($, 'list')
+  // otro escritor quita el #1 y agrega uno que esta lista no mostró
+  writeExt(w, [...pile, { type: 'remove', id: 'x-ext:0' }, { type: 'add', id: 'x-ext:9', text: 'nuevo' }])
+  w.answers.push('#4', t('en', 'ask.newSession'))
+  await park($, 'run')
+  expect(w.asks[0]).toEqual({ question: t('en', 'ask.whichItem'), options: ['#2', '#3', '#4'] })
+  expect(w.copies).toEqual(['d'])
+})
+
+test('R30: lo que se aparca tras una lista sigue esa numeración: su número es suyo aunque otro escritor haya agregado antes', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const pile = [{ type: 'add', id: 'x-ext:0', text: 'a' }, { type: 'add', id: 'x-ext:1', text: 'b' }]
+  writeExt(w, pile)
+  await start($)
+  await park($, 'list')
+  writeExt(w, [...pile, { type: 'add', id: 'x-ext:2', text: 'y' }])
+  expect((await park($, 'x')).text).toBe(t('en', 'added', { n: 3 }))
+  const own = w.events()[0]?.id
+  expect((await park($, 'rm 3')).text).toBe(t('en', 'removed', { n: 3 }))
+  expect(w.events().at(-1)).toMatchObject({ type: 'remove', id: own })
+  await park($, 'list')
+  expect(lastRows(w.logs)).toEqual([row('en', 1, 'a'), row('en', 2, 'b'), row('en', 3, 'y')])
+})
+
+test('R30: sin lista mostrada en esta sesión (tras /clear) los números van con la pila de ahora', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const pile = ['a', 'b', 'c'].map((text, i) => ({ type: 'add', id: `x-ext:${i}`, text }))
+  writeExt(w, pile)
+  await start($)
+  await park($, 'list')
+  writeExt(w, [...pile, { type: 'remove', id: 'x-ext:0' }])
+  w.session.id = 's2'
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  expect((await park($, 'rm 1')).text).toBe(t('en', 'removed', { n: 1 }))
+  expect(w.files.get(`${WS}/log/s-s2.jsonl`)).toContain('"id":"x-ext:1"')
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pickDelivery, matchesParked } from '../src/core/delivery.js'
+import { firstLine, pickDelivery, matchesParked } from '../src/core/delivery.js'
 
 /** Arma un elemento a mano con los campos de Item. */
 function item(id, overrides = {}) {
@@ -61,4 +61,11 @@ test('matchesParked: usa la primera línea no vacía, sin espacios de los extrem
 
 test('matchesParked: la comparación distingue mayúsculas', () => {
   assert.equal(matchesParked('Revisar logs', 'revisar logs'), false)
+})
+
+test('firstLine: la primera línea no vacía, sin espacios de los extremos; vacía si no hay', () => {
+  assert.equal(firstLine('\n  \n  revisar logs  \nsegunda'), 'revisar logs')
+  assert.equal(firstLine('una\r\ndos'), 'una')
+  assert.equal(firstLine(' \n\t\n'), '')
+  assert.equal(firstLine(''), '')
 })

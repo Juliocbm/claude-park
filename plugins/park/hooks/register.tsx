@@ -8,7 +8,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { backgroundTaskFrom, isEndedAgentStatus, isTerminalStatus, parseTaskNotifications } from '../src/core/background.js'
-import { matchesParked, pickDelivery } from '../src/core/delivery.js'
+import { firstLine, matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive, openSessions } from '../src/core/sessions.js'
@@ -103,6 +103,9 @@ const unsaved: { type: string; id: string; data: object; at: number; n: number }
 let saveWarned = false
 // La línea de estado mostrada: solo se vuelve a fijar cuando cambia
 let shownStatus: string | undefined
+// Los ids, en orden, de la última `/park list` que mostró esta sesión (más lo que aparcó después): los
+// números de los comandos van con ella (R30). Sin lista mostrada, van con la pila de ahora.
+let shownIds: string[] | undefined
 
 export const register: Register = (on, options) => {
   settings = {
@@ -303,6 +306,7 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
   root = startRoot
   slug = workspaceSlug(root)
   closed = false
+  shownIds = undefined
   store = createStore({
     fs: {
       read: (path: string) => $.fs.read(path),
@@ -567,8 +571,23 @@ async function pile (): Promise<{ items: Item[]; sent: Item[] }> {
 }
 
 /** El elemento con ese número: la posición en la lista, empezando en 1. */
-export function itemByNumber (items: Item[], n: number): Item | undefined {
+export function itemByNumber<T> (items: T[], n: number): T | undefined {
   return Number.isInteger(n) && n >= 1 ? items[n - 1] : undefined
+}
+
+/**
+ * Lo que nombra cada número: la última lista que mostró esta sesión, con `undefined` donde su
+ * elemento ya no está en la pila (enviado o quitado); sin lista mostrada, la pila de ahora (R30).
+ */
+function numbered (items: Item[]): (Item | undefined)[] {
+  if (shownIds === undefined) return items
+  const byId = new Map(items.map(item => [item.id, item]))
+  return shownIds.map(id => byId.get(id))
+}
+
+/** Tras un comando que tocó el elemento #n: su primera línea, solo en `ui.log` (el modelo no la lee). */
+function showAffected ($: Engine, n: number, item: Item): void {
+  $.ui.log(t(lang, 'listRow', { n, text: firstLine(item.text), status: '' }).trimEnd())
 }
 
 async function snapshot (now: number) {
@@ -597,42 +616,52 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
       return { text: t(lang, 'badUsage', { usage: usageOf(command.usage) }) }
     case 'add': {
       const event = await store.append('add', null, { text: command.text, related: { session: sessionId, name: sessionName, account } }, at)
-      const { items } = await state($)
-      const n = items.findIndex(item => item.id === event.id) + 1
+      // Tras una lista, el número que se le da sigue esa numeración, y luego lo nombra a él (R30)
+      let n: number
+      if (shownIds === undefined) {
+        const { items } = await state($)
+        n = items.findIndex(item => item.id === event.id) + 1
+      } else {
+        n = shownIds.push(event.id)
+      }
       return { text: t(lang, command.ambiguous ? 'addedAmbiguous' : 'added', { n }) }
     }
     case 'list':
       return list($)
   }
 
-  // Los que cambian un elemento: un número fuera de rango no escribe nada
+  // Los que cambian un elemento: un número que no nombra un elemento de la pila no escribe nada
   const { items } = await state($)
   const n: number = command.n
-  const item = itemByNumber(items, n)
+  const item = itemByNumber(numbered(items), n)
   if (item === undefined) return { text: t(lang, 'notFound', { n }) }
   switch (command.kind) {
     case 'edit':
       await store.append('edit', item.id, { text: command.text }, at)
+      showAffected($, n, item)
       return { text: t(lang, 'edited', { n }) }
     case 'rm':
       await store.append('remove', item.id, {}, at)
+      showAffected($, n, item)
       return { text: t(lang, 'removed', { n }) }
     case 'now':
       // Solo un elemento que espera: `now` no hace nada sobre otro estado
       if (item.status !== 'waiting' || !(await commit('now', item.id, {}, n, other => other.status === 'waiting'))) return { text: t(lang, 'notFound', { n }) }
+      showAffected($, n, item)
       // Sin esperar la entrega: dentro de este hook, enviar el mensaje esperaría al turno que el hook retiene
       return { text: t(lang, 'nowSet', { n }) }
     case 'cancel':
       if (!(item.status === 'waiting' || item.status === 'in-box') || !(await commit('cancel', item.id, {}, n, isCancellable))) return { text: t(lang, 'notFound', { n }) }
+      showAffected($, n, item)
       return { text: t(lang, 'cancelled', { n }) }
     case 'up': {
-      // Antes del elemento N-1; R7: el primero ya está arriba y no se escribe nada
-      const above = itemByNumber(items, n - 1)
+      // Un lugar arriba en la pila de ahora; R7: el primero ya está arriba y no se escribe nada
+      const above = items[items.indexOf(item) - 1]
       if (above !== undefined) await store.append('move', item.id, { before: above.id }, at)
       return { text: t(lang, 'moved', { n }) }
     }
     case 'mv': {
-      // R8: queda en la posición M de la lista sin él; más allá del final, al final
+      // R8: queda en la posición M de la pila sin él; más allá del final, al final
       const rest = items.filter(other => other.id !== item.id)
       await store.append('move', item.id, { before: itemByNumber(rest, command.m)?.id ?? null }, at)
       return { text: t(lang, 'moved', { n }) }
@@ -689,10 +718,11 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
     $.ui.ask(question, options).then(answer => answer, () => undefined)
   const now = await $.clock.now()
   const { items, sessions } = await snapshot(now)
+  const entries = numbered(items)
 
   let n = requested
   if (n === undefined) {
-    const runnable = items.map((item, i) => ({ item, n: i + 1 })).filter(({ item }) => isRunnable(item))
+    const runnable = entries.flatMap((item, i) => item !== undefined && isRunnable(item) ? [{ item, n: i + 1 }] : [])
     if (runnable.length === 0) return { text: t(lang, 'listEmpty') }
     if (runnable.length === 1) {
       n = runnable[0]?.n
@@ -703,7 +733,7 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
       n = Number(typed[1])
     }
   }
-  const item = n === undefined ? undefined : itemByNumber(items, n)
+  const item = n === undefined ? undefined : itemByNumber(entries, n)
   if (n === undefined || item === undefined || !isRunnable(item)) return { text: t(lang, 'notFound', { n: n ?? 0 }) }
 
   const others = openSessions([...sessions.values()], now).filter(session => session.id !== sessionId)
@@ -723,7 +753,9 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
   if (where === labels.newSession) {
     // Sin abrir terminal: el texto del dueño no pasa por la línea de comandos de ningún shell
     const copied = await $.ui.copy({ text: item.text })
-    return { text: copied.isCopied ? t(lang, 'copiedForNew', { n }) : t(lang, 'copyFailed', { n, reason: copied.reason ?? '' }) }
+    if (!copied.isCopied) return { text: t(lang, 'copyFailed', { n, reason: copied.reason ?? '' }) }
+    showAffected($, n, item)
+    return { text: t(lang, 'copiedForNew', { n }) }
   } else if (where === labels.thisSession) {
     target = sessionId
   } else if (labels.related !== undefined && where === labels.related && relatedRecord !== undefined) {
@@ -746,13 +778,18 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
     return help
   }
   if (!(await commit('run', item.id, { target }, n, isRunnable))) return { text: t(lang, 'notFound', { n }) }
+  showAffected($, n, item)
   // La entrega la lanza el hook de /park al terminar (no se espera aquí, como en los hooks de turno)
   return { text: t(lang, 'queued', { n }) }
 }
 
-/** Cada fila va a `$.ui.log`, que el modelo no lee; la respuesta solo dice cuántas. */
+/**
+ * Cada fila va a `$.ui.log`, que el modelo no lee; la respuesta solo dice cuántas. Desde aquí, los
+ * números de los comandos de esta sesión nombran lo que muestra esta lista (R30).
+ */
 async function list ($: Engine): Promise<{ text: string }> {
   const { items, sessions } = await snapshot(await $.clock.now())
+  shownIds = items.map(item => item.id)
   if (items.length === 0) {
     $.ui.log(t(lang, 'listEmpty'))
   } else {

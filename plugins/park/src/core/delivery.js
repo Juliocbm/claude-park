@@ -48,10 +48,23 @@ export function pickDelivery(items, sessionId, ctx) {
  * @returns {boolean}
  */
 export function matchesParked(itemText, submitted) {
-  const firstLine = itemText
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line !== '')
-  if (firstLine === undefined) return false
-  return submitted.includes(firstLine)
+  const line = firstLine(itemText)
+  if (line === '') return false
+  return submitted.includes(line)
+}
+
+/**
+ * La primera línea no vacía de un texto, sin espacios al inicio ni al final; `''`
+ * si no tiene ninguna.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function firstLine(text) {
+  return (
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line !== '') ?? ''
+  )
 }
