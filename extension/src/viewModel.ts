@@ -99,7 +99,7 @@ export function buildModel(input: ModelInput): Model {
       status: item.status,
       statusLabel,
       sessionLabel,
-      canRun: item.status === 'pending',
+      canRun: item.status === 'pending' || waiting,
       canNow: waiting,
       canCancel: waiting || inBox,
       canEdit: true,

@@ -34,6 +34,7 @@ test('waiting toward a live busy session shows the waiting label and the state',
   assert.equal(r.sessionLabel, `api · ${t('en', 'ext.state.busy')}`);
   assert.equal(r.firstLine, 'one');
   assert.equal(r.canNow, true);
+  assert.equal(r.canRun, true);
   assert.equal(r.canCancel, true);
 });
 
