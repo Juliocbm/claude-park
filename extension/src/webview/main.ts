@@ -1,4 +1,4 @@
-import { render } from '../render.ts';
+import { render, reopenEdit } from '../render.ts';
 import type { Ui } from '../render.ts';
 import type { Model } from '../viewModel.ts';
 import { moveTarget } from '../moveTarget.ts';
@@ -200,12 +200,19 @@ root.addEventListener('drop', (e) => {
 });
 
 window.addEventListener('message', (e: MessageEvent) => {
-  const msg = e.data as { type?: string; model?: Model; strings?: Record<string, string>; text?: string };
+  const msg = e.data as { type?: string; model?: Model; strings?: Record<string, string>; text?: string; id?: string };
   if (msg?.type === 'restoreDraft' && typeof msg.text === 'string') {
     // The host could not save an add: give the text back, ahead of anything typed since.
     composer.value = composer.value === '' ? msg.text : `${msg.text}
 ${composer.value}`;
     persist();
+    return;
+  }
+  if (msg?.type === 'restoreEdit' && typeof msg.id === 'string' && typeof msg.text === 'string') {
+    // The host could not save an edit: reopen it with the owner's text (drawn if the item is still there).
+    reopenEdit(ui, msg.id, msg.text);
+    persist();
+    draw();
     return;
   }
   if (msg?.type === 'focusInput') {

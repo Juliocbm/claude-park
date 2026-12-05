@@ -11,6 +11,12 @@ export interface Ui {
   sentOpen?: boolean;
 }
 
+/** The host could not save an edit: reopen it with that text, unless the owner already reopened that item's edit. */
+export function reopenEdit(ui: Ui, id: string, text: string): void {
+  ui.editing ??= {};
+  if (!Object.hasOwn(ui.editing, id)) ui.editing[id] = text;
+}
+
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
   '<': '&lt;',

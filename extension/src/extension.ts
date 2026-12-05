@@ -8,7 +8,7 @@ import { reduce, type Event, type Item } from '../../plugins/park/src/core/event
 import { t } from '../../plugins/park/src/core/i18n.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { createStore } from '../../plugins/park/src/core/store.js';
-import { toEvent, type PageMessage } from './actions.ts';
+import { restoreFor, toEvent, type PageMessage } from './actions.ts';
 import { coalesce } from './coalesce.ts';
 import {
   destinationsFor,
@@ -302,7 +302,8 @@ class Pile implements vscode.Disposable {
     } catch (err) {
       this.log.appendLine(`write error: ${String(err)}`);
       void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
-      if (event.type === 'add') this.restoreDraft(String(event.data.text));
+      const back = restoreFor(event); // an unsaved add or edit goes back to the page
+      if (back !== null) void this.view?.webview.postMessage(back);
       return;
     }
     await this.refresh(false);

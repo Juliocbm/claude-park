@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { t as coreT } from '../../plugins/park/src/core/i18n.js';
-import { render, escapeHtml } from '../src/render.ts';
+import { render, escapeHtml, reopenEdit } from '../src/render.ts';
 import type { Model, Row } from '../src/viewModel.ts';
 
 const t = (key: string, params?: Record<string, string | number>) => coreT('en', key, params);
@@ -96,4 +96,17 @@ test('remove confirmation dismisses with Cancel; Park again is a text button', (
   const out = render(m, t, { confirming: 'a', sentOpen: true });
   assert.ok(/data-action="cancel-remove"[^>]*>Cancel</.test(out));
   assert.ok(/data-action="repark"[^>]*>Park again</.test(out));
+});
+
+test('E6: a failed save reopens the inline edit with what the owner wrote, unless that edit is open again', () => {
+  const ui: { editing?: Record<string, string> } = {};
+  reopenEdit(ui, 'a', 'what I wrote');
+  assert.deepEqual(ui.editing, { a: 'what I wrote' });
+  const out = render(model([row()]), t, ui);
+  assert.ok(out.includes('<textarea class="edit" data-id="a"'));
+  assert.ok(out.includes('what I wrote</textarea>'));
+  // the owner reopened the edit and is typing: that is kept
+  const typing = { editing: { a: 'typing now' } };
+  reopenEdit(typing, 'a', 'what I wrote');
+  assert.deepEqual(typing.editing, { a: 'typing now' });
 });

@@ -9,6 +9,16 @@ export interface CoreEvent {
   data: Record<string, unknown>;
 }
 
+/** What the host posts back to the page so the owner's text is not lost. */
+export type GiveBack = { type: 'restoreDraft'; text: string } | { type: 'restoreEdit'; id: string; text: string };
+
+/** When writing `event` failed: an add's text goes back to the composer, an edit's to its reopened inline edit. */
+export function restoreFor(event: CoreEvent): GiveBack | null {
+  if (event.type === 'add') return { type: 'restoreDraft', text: String(event.data.text) };
+  if (event.type === 'edit' && event.id !== null) return { type: 'restoreEdit', id: event.id, text: String(event.data.text) };
+  return null;
+}
+
 /**
  * Translates a page message into a core event, or null when it is invalid (empty text, an id that is not in the
  * model, an unknown type). Pure: the host does the store calls. `run` is not a direct event (Task 6).

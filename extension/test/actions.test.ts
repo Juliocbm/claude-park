@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { toEvent } from '../src/actions.ts';
+import { restoreFor, toEvent } from '../src/actions.ts';
 import { buildModel } from '../src/viewModel.ts';
 
 const item = (id: string, status: 'pending' | 'sent' = 'pending') => ({
@@ -39,4 +39,10 @@ test('unknown ids, unknown types and run give null', () => {
   assert.equal(toEvent({ type: 'cancel', id: 42 }, m), null);
   assert.equal(toEvent({ type: 'run', id: 'a' }, m), null);
   assert.equal(toEvent({ type: 'bogus' }, m), null);
+});
+test('E6: a failed write hands back what the owner wrote: an add as the draft, an edit as the reopened edit', () => {
+  assert.deepEqual(restoreFor({ type: 'add', id: null, data: { text: 'idea' } }), { type: 'restoreDraft', text: 'idea' });
+  assert.deepEqual(restoreFor({ type: 'edit', id: 'a', data: { text: 'new\ntext' } }), { type: 'restoreEdit', id: 'a', text: 'new\ntext' });
+  for (const type of ['remove', 'now', 'cancel', 'back'] as const) assert.equal(restoreFor({ type, id: 'a', data: {} }), null);
+  assert.equal(restoreFor({ type: 'move', id: 'a', data: { before: null } }), null);
 });
