@@ -3,7 +3,9 @@
 The window of [Park](https://github.com/Juliocbm/claude-park): a parking lot for your ideas while Claude Code keeps working.
 
 - A **Park** icon in the Activity Bar shows the pile of ideas you parked in the current project.
-- Add one from anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS); edit, delete, or reorder by dragging.
+- Add one from almost anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS); edit, delete, or reorder by dragging. While a
+  terminal has focus the shortcut goes to the terminal, unless you add `park.add` to the
+  `terminal.integrated.commandsToSkipShell` setting.
 - Press **▶** to send an idea to a Claude session you have open, to a new VS Code session, to a new terminal session, or to a closed session (resumed).
 - **Run now** stops waiting for background work; **Sent** keeps what you already delivered; the delivery status shows at the bottom.
 - The language follows VS Code, or set `park.language` (`auto`, `en`, `es`).
@@ -15,6 +17,15 @@ Download `park-<version>.vsix` from the [Releases](https://github.com/Juliocbm/c
 ## Requirements
 
 VS Code 1.74 or newer. Delivering to a Claude session that is already open needs the **park** plugin installed in Claude Code (`/plugin marketplace add Juliocbm/claude-park`, then `/plugin install park@claude-park`), and so does a session the window opens in a terminal, new or reopened: the terminal starts without the text and the plugin in that session puts it in the box (or sends it, with the `send` delivery option). A new VS Code session works without the plugin and leaves the text in the box for you to press Enter. The window and the plugin share the same pile (`~/.park`).
+
+Limits:
+
+- A new VS Code session needs the Claude Code extension; without it that option is not offered.
+- The terminal options (a new session, or reopening a closed one) need Claude Code's native installer: on Windows,
+  `claude.exe` (the npm `claude.cmd` alone is not enough). They also need the park plugin 0.1.1 or newer in the Claude
+  account the session runs under; to reopen sessions from several accounts, install it in each one.
+- On macOS and Linux, open the folder by its real path: through a symbolic link, the window and your sessions can use
+  different piles.
 
 Full documentation: [README](https://github.com/Juliocbm/claude-park#readme) · [Español](https://github.com/Juliocbm/claude-park/blob/main/README.es.md)
 

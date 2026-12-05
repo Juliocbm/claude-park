@@ -29,7 +29,7 @@ you send them to whichever conversation you want.
 ```
 
 It's saved instantly. Claude doesn't see it, doesn't get interrupted, and none of your quota is spent. If you use
-VS Code, you can also park ideas with a keyboard shortcut from anywhere, without going to the chat.
+VS Code, you can also park ideas with a keyboard shortcut, without going to the chat.
 
 **2. Your ideas pile up.** In VS Code you get a small window with everything you parked in that project:
 
@@ -40,8 +40,9 @@ PARK · my-project                            [+]
  3  update the README                      ▶ ✎ ✕
 ```
 
-Open it from the Park icon in the sidebar. Add an idea from anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS),
-reorder by dragging, and edit or delete them. They're drafts: they don't have to be perfect.
+Open it from the Park icon in the sidebar. Add an idea from almost anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS;
+in a terminal, see the limits), reorder by dragging, and edit or delete them. They're drafts: they don't have to
+be perfect.
 
 **3. Run them whenever you want.** Hit ▶ and Park asks where to send it:
 
@@ -71,9 +72,9 @@ already delivered. If you don't want to wait for background work Claude left run
 | --- | --- |
 | **Delivery** | **Leave it in the box** (the default): the text appears in the chat and you press Enter. **Send it**: it goes out as soon as Claude is free, even if you're not watching. |
 | **Language** | English, Spanish, or automatic, which follows Claude Code's `language` setting, or your system's language when that isn't set. Commands are always in English. |
-| **Now** | By default Park also waits for work Claude left running in the background. **Now** stops waiting for that, but it never cuts Claude off mid-answer. |
+| **Run now** | By default Park also waits for work Claude left running in the background. **Run now** stops waiting for that, but it never cuts Claude off mid-answer. |
 
-Delivery and Language are set in Claude Code's `/config` (plugin "park"). **Now** is a command: `/park now N`.
+Delivery and Language are set in Claude Code's `/config` (plugin "park"). **Run now** is a command: `/park now N`.
 
 ## If you don't use VS Code
 
@@ -106,6 +107,14 @@ new one. From the terminal, a new conversation gets the text copied to your clip
   Claude finishes.
 - **A new conversation opened from VS Code always leaves the text in the box,** even with *Send it*.
 - **Each project has its own pile.** What you park in one project doesn't show up in another.
+- **In a VS Code terminal, the shortcut goes to the terminal.** While a terminal has focus, Ctrl+Alt+P doesn't reach
+  Park. To make it work there too, add `park.add` to the `terminal.integrated.commandsToSkipShell` setting.
+- **Opening a conversation from the window has requirements.** A new VS Code conversation needs the Claude Code
+  extension. A new or reopened conversation in a terminal needs Claude Code's native installer (on Windows,
+  `claude.exe`; the npm `claude.cmd` alone isn't enough) and the park plugin 0.1.1 or newer in the Claude account it
+  runs under. To reopen conversations from several accounts, install the plugin in each one.
+- **On macOS and Linux, open the project by its real path.** If you open it through a symbolic link, the window and
+  your conversations can end up with different piles.
 - **It doesn't think for you.** Park doesn't summarize, prioritize or interpret your notes. It's a parking lot, not
   an assistant.
 - **It lives on your computer.** It doesn't sync across machines or share with other people.

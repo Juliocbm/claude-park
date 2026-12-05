@@ -29,7 +29,7 @@ mandas a la conversación que quieras.
 ```
 
 Se guarda al instante. Claude no lo ve, no se interrumpe y no gasta nada de tu cuota. Si usas VS Code, también
-puedes aparcar con un atajo de teclado desde cualquier parte, sin ir al chat.
+puedes aparcar con un atajo de teclado, sin ir al chat.
 
 **2. Se acumulan en tu pila.** En VS Code tienes una ventanita con todo lo que aparcaste en ese proyecto:
 
@@ -40,8 +40,8 @@ PARK · mi-proyecto                          [+]
  3  actualizar el README                  ▶ ✎ ✕
 ```
 
-La abres desde el icono de Park en la barra lateral. Aparcas desde cualquier parte con **Ctrl+Alt+P** (Cmd+Alt+P en
-Mac), las reordenas arrastrando y las corriges o borras. Son borradores: no tienen que estar perfectas.
+La abres desde el icono de Park en la barra lateral. Aparcas desde casi cualquier parte con **Ctrl+Alt+P** (Cmd+Alt+P
+en Mac; en una terminal, mira los límites), las reordenas arrastrando y las corriges o borras. Son borradores: no tienen que estar perfectas.
 
 **3. Las ejecutas cuando quieras.** Le das ▶ y Park te pregunta a qué conversación lo mandas:
 
@@ -106,6 +106,14 @@ ventanita de VS Code abre las conversaciones directamente).
 - **Una conversación nueva abierta desde VS Code siempre deja el texto en la caja,** aunque hayas elegido «Enviar
   solo».
 - **Cada proyecto tiene su propia pila.** Lo que aparcas en un proyecto no aparece en otro.
+- **En una terminal de VS Code, el atajo se lo queda la terminal.** Mientras una terminal tiene el foco, Ctrl+Alt+P no
+  llega a Park. Para que funcione ahí también, agrega `park.add` al ajuste `terminal.integrated.commandsToSkipShell`.
+- **Abrir una conversación desde la ventanita tiene requisitos.** Una conversación nueva en VS Code necesita la
+  extensión de Claude Code. Una nueva o reabierta en una terminal necesita el instalador nativo de Claude Code (en
+  Windows, `claude.exe`; el `claude.cmd` de npm solo no basta) y el plugin park 0.1.1 o posterior en la cuenta de
+  Claude con la que corre. Para reabrir conversaciones de varias cuentas, instala el plugin en cada una.
+- **En macOS y Linux, abre el proyecto por su ruta real.** Si lo abres por un enlace simbólico, la ventanita y tus
+  conversaciones pueden terminar con pilas distintas.
 - **No piensa por ti.** Park no resume, no prioriza ni interpreta tus notas. Es un estacionamiento, no un asistente.
 - **Vive en tu computadora.** No se sincroniza con otras máquinas ni se comparte con otras personas.
 - **En la terminal, por ahora, solo hay comandos.** Una ventanita para la terminal puede llegar después.
