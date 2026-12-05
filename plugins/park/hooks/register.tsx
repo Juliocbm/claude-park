@@ -8,7 +8,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { backgroundTaskFrom, isEndedAgentStatus, isTerminalStatus, parseTaskNotifications } from '../src/core/background.js'
-import { firstLine, matchesParked, pickDelivery } from '../src/core/delivery.js'
+import { boxTookText, firstLine, matchesParked, pickDelivery } from '../src/core/delivery.js'
 import { reduce, type Item } from '../src/core/events.js'
 import { parseCommand } from '../src/core/parse.js'
 import { accountLabel, BEAT_MS, isAlive, openSessions } from '../src/core/sessions.js'
@@ -73,7 +73,7 @@ let host: {
   configDir: () => Promise<string | undefined>
   surface: () => Promise<string | null>
   readBox: () => Promise<{ text: string }>
-  fillBox: (text: string) => Promise<{ isFilled: boolean }>
+  fillBox: (text: string) => Promise<{ isFilled: boolean; refusal?: string }>
   submit: (text: string) => Promise<{ drop?: string }>
   runCommand: (command: string, args: string) => Promise<unknown>
   commandNames: () => Promise<string[]>
@@ -514,8 +514,8 @@ async function putInBox (item: Item, n: number): Promise<void> {
     return
   }
   if (!stillFree()) return
-  // Si la caja no lo toma (un diálogo abierto, sin caja), sigue esperando
-  if (!(await host.fillBox(item.text)).isFilled) return
+  // Si la caja no lo toma (un diálogo abierto, sin caja), sigue esperando; `unanswered` cuenta como tomado
+  if (!boxTookText(await host.fillBox(item.text))) return
   // El aviso de entrega va antes: el de un fallo al guardar, si lo hay, es el que queda a la vista
   host.toast(t(lang, 'toast.inBox', { n }))
   await record('in-box', item.id, { session: sessionId }, n)
@@ -749,7 +749,7 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
   let n = requested
   if (n === undefined) {
     const runnable = entries.flatMap((item, i) => item !== undefined && isRunnable(item) ? [{ item, n: i + 1 }] : [])
-    if (runnable.length === 0) return { text: t(lang, 'listEmpty') }
+    if (runnable.length === 0) return { text: t(lang, items.length === 0 ? 'listEmpty' : 'nothingToRun') }
     if (runnable.length === 1) {
       n = runnable[0]?.n
     } else {
@@ -798,7 +798,7 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
     const byPrefix = others.filter(session => session.id.startsWith(text))
     const matches = text === '' ? [] : byName.length > 0 ? [...new Set(byName)] : byPrefix
     const chosen = matches.length === 1 ? matches[0] : undefined
-    if (chosen === undefined) return { text: t(lang, 'notFound', { n }) }
+    if (chosen === undefined) return { text: t(lang, 'sessionNotFound', { n }) }
     target = chosen.id
   } else {
     return help

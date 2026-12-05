@@ -32,6 +32,8 @@ const TABLE = {
   queued: ['n'],
   copiedForNew: ['n'],
   copyFailed: ['n', 'reason'],
+  nothingToRun: [],
+  sessionNotFound: ['n'],
   nowSet: ['n'],
   cancelled: ['n'],
   'toast.inBox': ['n'],

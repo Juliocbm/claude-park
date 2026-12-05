@@ -1373,7 +1373,7 @@ test('con una sesión relacionada viva y distinta, es la primera opción y recib
   expect(w.events()).toEqual([expect.objectContaining({ type: 'run', id: 'x-ext:0', target: 's2' })])
 })
 
-test('el nombre (o el id) escrito en Other elige la sesión; otro texto responde notFound y no escribe', { options: { language: 'en' } }, async ($, on) => {
+test('el nombre (o el id) escrito en Other elige la sesión; otro texto responde sessionNotFound (D3) y no escribe', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   liveSession(w, 's2', 'Bloque Cobros')
   liveSession(w, 's4', 'Otra más')
@@ -1384,7 +1384,7 @@ test('el nombre (o el id) escrito en Other elige la sesión; otro texto responde
   expect(w.events()[1]).toMatchObject({ type: 'run', target: 's2' })
   const before = w.log()
   w.answers.push(t('en', 'ask.otherOpen'), 'nadie')
-  expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
+  expect((await park($, 'run 1')).text).toBe(t('en', 'sessionNotFound', { n: 1 }))
   expect(w.log()).toBe(before)
 })
 
@@ -1515,7 +1515,7 @@ test('una copia que falla lo dice con su motivo, no la ayuda', { options: { lang
   expect(answer.text).not.toContain('idea')
 })
 
-test('dos sesiones con el mismo nombre se distinguen por su id; un prefijo ambiguo o un texto vacío no eligen', { options: { language: 'en' } }, async ($, on) => {
+test('dos sesiones con el mismo nombre se distinguen por su id; un prefijo ambiguo o un texto vacío no eligen (sessionNotFound)', { options: { language: 'en' } }, async ($, on) => {
   const w = world(on)
   liveSession(w, 'ab12', 'Cobros')
   liveSession(w, 'ab34', 'Cobros')
@@ -1528,7 +1528,7 @@ test('dos sesiones con el mismo nombre se distinguen por su id; un prefijo ambig
   const before = w.log()
   for (const typed of ['Cobros', 'ab', '  ', 'zz']) {
     w.answers.push(t('en', 'ask.otherOpen'), typed)
-    expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
+    expect((await park($, 'run 1')).text).toBe(t('en', 'sessionNotFound', { n: 1 }))
   }
   expect(w.log()).toBe(before)
   w.answers.push(t('en', 'ask.otherOpen'), 'ab12')
@@ -1772,4 +1772,16 @@ test('C5: tras /clear la sesión nueva vuelve a fijar la línea de estado aunque
   await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
   await w.clock.advance(POLL)
   expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 }), t('en', 'statusLine', { count: 0, waiting: 0 })])
+})
+
+// ── D3 (D2 se prueba en el núcleo: el motor quita la causa `unanswered` que escribe un hook de prueba) ──
+
+test('D3: run sin número con elementos que no se pueden ejecutar responde nothingToRun; con la pila vacía, listEmpty', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  expect((await park($, 'run')).text).toBe(t('en', 'listEmpty'))
+  liveSession(w, 's2', 'Otra')
+  writeExt(w, [...waitingFor(['uno'], 's2'), { type: 'in-box', id: 'x-ext:0', session: 's2' }])
+  expect((await park($, 'run')).text).toBe(t('en', 'nothingToRun'))
+  expect(w.asks).toEqual([])
 })

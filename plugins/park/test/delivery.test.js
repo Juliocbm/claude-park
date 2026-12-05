@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { firstLine, pickDelivery, matchesParked } from '../src/core/delivery.js'
+import { boxTookText, firstLine, pickDelivery, matchesParked } from '../src/core/delivery.js'
 
 /** Arma un elemento a mano con los campos de Item. */
 function item(id, overrides = {}) {
@@ -68,4 +68,10 @@ test('firstLine: la primera línea no vacía, sin espacios de los extremos; vac�
   assert.equal(firstLine('una\r\ndos'), 'una')
   assert.equal(firstLine(' \n\t\n'), '')
   assert.equal(firstLine(''), '')
+})
+
+test('D2: boxTookText: la caja tomó el texto, o no se sabe porque la app no contestó (unanswered); otro rechazo, no', () => {
+  assert.equal(boxTookText({ isFilled: true }), true)
+  assert.equal(boxTookText({ isFilled: false, refusal: 'unanswered' }), true)
+  for (const refusal of ['dialog', 'no_composer', undefined]) assert.equal(boxTookText({ isFilled: false, refusal }), false, String(refusal))
 })

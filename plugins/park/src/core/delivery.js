@@ -54,6 +54,19 @@ export function matchesParked(itemText, submitted) {
 }
 
 /**
+ * Si la caja tomó el texto de un `$.prompt.fill`: `isFilled`, o `unanswered`, que
+ * dice que se le preguntó a una app que no contestó y el texto pudo quedar. Se
+ * cuenta como en la caja, para no escribirlo dos veces; otro rechazo (un diálogo,
+ * sin caja, un hook) deja el elemento esperando.
+ *
+ * @param {{ isFilled: boolean, refusal?: string }} filled
+ * @returns {boolean}
+ */
+export function boxTookText(filled) {
+  return filled.isFilled || filled.refusal === 'unanswered'
+}
+
+/**
  * La primera línea no vacía de un texto, sin espacios al inicio ni al final; `''`
  * si no tiene ninguna.
  *
