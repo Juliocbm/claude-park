@@ -208,6 +208,10 @@ ${composer.value}`;
     persist();
     return;
   }
+  if (msg?.type === 'focusInput') {
+    composer.focus();
+    return;
+  }
   if (msg?.type !== 'model' || !msg.model) return;
   model = msg.model;
   if (msg.strings) strings = msg.strings;

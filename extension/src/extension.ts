@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { statSync, watch, type FSWatcher } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import * as vscode from 'vscode';
 import { reduce, type Event, type Item } from '../../plugins/park/src/core/events.js';
-import { resolveLanguage, t } from '../../plugins/park/src/core/i18n.js';
+import { t } from '../../plugins/park/src/core/i18n.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { createStore } from '../../plugins/park/src/core/store.js';
 import { toEvent, type PageMessage } from './actions.ts';
@@ -20,6 +20,7 @@ import {
 import { createNodeFs } from './fsNode.ts';
 import { renderPage } from './html.ts';
 import { newWriter, placeFor, type Place } from './place.ts';
+import { deliveryFrom, languageFrom } from './settings.ts';
 import { buildStrings } from './strings.ts';
 import { buildModel, type Model, type SessionInfo } from './viewModel.ts';
 
@@ -39,8 +40,16 @@ const POLL_MS = 2000;
 
 /** Computed for every post: the setting may change while the view stays alive. */
 function currentLang(): Lang {
-  const setting = vscode.workspace.getConfiguration('park').get<string>('language', 'auto');
-  return resolveLanguage(setting === 'en' || setting === 'es' ? setting : 'auto', [vscode.env.language]);
+  return languageFrom(vscode.workspace.getConfiguration('park').get<string>('language', 'auto'), vscode.env.language);
+}
+
+/** The active delivery from Claude Code's settings file, best effort: no file or unreadable means null. */
+async function readDelivery(): Promise<'box' | 'send' | null> {
+  try {
+    return deliveryFrom(await readFile(join(homedir(), '.claude', 'settings.json'), 'utf8'));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -68,6 +77,9 @@ class Pile implements vscode.Disposable {
   private items: Item[] = [];
   private sessions: WorkspaceSession[] = [];
   private warnedNoClaude = false;
+  private focusPending = false;
+  private focusExpiry: NodeJS.Timeout | undefined;
+  private pageReady = false;
   private readonly log = vscode.window.createOutputChannel('Park');
 
   constructor() {
@@ -100,6 +112,7 @@ class Pile implements vscode.Disposable {
   attach(view: vscode.WebviewView): void {
     this.detach();
     this.view = view;
+    this.pageReady = false;
     view.onDidDispose(() => {
       if (this.view === view) this.detach();
     });
@@ -202,7 +215,8 @@ class Pile implements vscode.Disposable {
   private async refreshOnce(force: boolean): Promise<void> {
     const lang = currentLang();
     const now = Date.now();
-    const blank = () => buildModel({ items: [], sent: [], sessions: [], now, root: '', lang, delivery: null });
+    const delivery = await readDelivery();
+    const blank = () => buildModel({ items: [], sent: [], sessions: [], now, root: '', lang, delivery });
     if (this.store === null) {
       this.model = blank();
       this.post(lang, force, t(lang, 'ext.noFolder'));
@@ -218,7 +232,7 @@ class Pile implements vscode.Disposable {
       });
       this.items = items;
       this.sessions = sessions as WorkspaceSession[];
-      this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery: null });
+      this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery });
       this.warned = false;
     } catch (err) {
       this.log.appendLine(`read error: ${String(err)}`);
@@ -251,10 +265,27 @@ class Pile implements vscode.Disposable {
     void this.view?.webview.postMessage({ type: 'restoreDraft', text });
   }
 
+  /** Asks the page to put the cursor in the composer, once (now if the page is up, else after its next `ready`). */
+  requestComposerFocus(): void {
+    this.focusPending = true;
+    clearTimeout(this.focusExpiry);
+    // A hidden view drops posts and reloads its page when shown: keep the request for that `ready`, briefly.
+    this.focusExpiry = setTimeout(() => (this.focusPending = false), 3000);
+    if (this.view !== null && this.pageReady) void this.view.webview.postMessage({ type: 'focusInput' });
+  }
+
+  private sendFocus(): void {
+    this.focusPending = false;
+    clearTimeout(this.focusExpiry);
+    void this.view?.webview.postMessage({ type: 'focusInput' });
+  }
+
   /** Handles a page message. `ready` is answered with the current model; edits go to the store, then refresh. */
   async onMessage(msg: PageMessage): Promise<void> {
     if (msg?.type === 'ready') {
+      this.pageReady = true;
       await this.refresh(true);
+      if (this.focusPending) this.sendFocus();
       return;
     }
     if (msg?.type === 'run') {
@@ -386,6 +417,7 @@ class Pile implements vscode.Disposable {
   }
 
   dispose(): void {
+    clearTimeout(this.focusExpiry);
     this.detach();
     this.log.dispose();
   }
@@ -428,6 +460,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     pile,
     vscode.workspace.onDidChangeWorkspaceFolders(() => pile.configure()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('park.language')) void pile.refresh(true);
+    }),
+    vscode.commands.registerCommand('park.add', async () => {
+      pile.requestComposerFocus();
+      await vscode.commands.executeCommand('park.pile.focus');
+    }),
+    vscode.commands.registerCommand('park.focus', () => vscode.commands.executeCommand('park.pile.focus')),
     vscode.window.registerWebviewViewProvider('park.pile', new PileProvider(context.extensionUri, pile)),
   );
 }
