@@ -16,7 +16,8 @@ const TABLE = {
   listEmpty: [],
   listHeader: ['count'],
   listRow: ['n', 'text', 'status'],
-  listShown: ['count'],
+  'listShown.one': ['count'],
+  'listShown.other': ['count'],
   'status.pending': [],
   'status.waiting': ['session', 'reason'],
   'status.inBox': ['session'],
@@ -82,4 +83,18 @@ test('t sustituye parámetros y devuelve la clave si no existe', () => {
   assert.ok(t('en', 'added', { n: 3 }).includes('3'))
   assert.equal(t('en', 'nope'), 'nope')
   assert.equal(t('es', 'listRow', { n: 1, text: 'a', status: '' }).includes('{'), false)
+})
+
+test('E2: la línea de estado no empieza con «park:» (el motor ya pone el nombre del plugin delante)', () => {
+  for (const lang of ['en', 'es']) {
+    assert.doesNotMatch(t(lang, 'statusLine', { count: 3, waiting: 1 }), /^\s*park\s*:/i, lang)
+    assert.ok(t(lang, 'statusLine', { count: 3, waiting: 1 }).startsWith('3 '), lang)
+  }
+})
+
+test('E3: «elementos mostrados» con 1 en singular y con otro número en plural', () => {
+  assert.equal(t('en', 'listShown.one', { count: 1 }), '1 parked item shown.')
+  assert.equal(t('en', 'listShown.other', { count: 2 }), '2 parked items shown.')
+  assert.equal(t('es', 'listShown.one', { count: 1 }), 'Se muestra 1 elemento apartado.')
+  assert.equal(t('es', 'listShown.other', { count: 0 }), 'Se muestran 0 elementos apartados.')
 })

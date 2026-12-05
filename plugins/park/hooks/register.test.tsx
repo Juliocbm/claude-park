@@ -278,7 +278,7 @@ test('/park list manda las filas a ui.log y la respuesta no las lleva', { option
   await park($, 'revisar logs')
   const answer = await park($, 'list')
   expect(w.logs).toEqual([t('en', 'listHeader', { count: 1 }), row('en', 1, 'revisar logs')])
-  expect(answer.text).toBe(t('en', 'listShown', { count: 1 }))
+  expect(answer.text).toBe(t('en', 'listShown.one', { count: 1 }))
   expect(answer.text).not.toContain('revisar')
 })
 
@@ -287,7 +287,7 @@ test('/park list con la pila vacía lo dice en ui.log', { options: { language: '
   await start($)
   const answer = await park($, 'list')
   expect(w.logs).toEqual([t('en', 'listEmpty')])
-  expect(answer.text).toBe(t('en', 'listShown', { count: 0 }))
+  expect(answer.text).toBe(t('en', 'listShown.other', { count: 0 }))
 })
 
 test('la lista dice a qué sesión espera un elemento, por qué, y en qué caja está', { options: { language: 'en' } }, async ($, on) => {

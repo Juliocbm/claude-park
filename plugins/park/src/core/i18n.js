@@ -30,7 +30,8 @@ export const MESSAGES = {
     listEmpty: 'Nothing parked.',
     listHeader: 'Parked ({count})',
     listRow: '#{n} {text} {status}',
-    listShown: '{count} parked items shown.',
+    'listShown.one': '{count} parked item shown.',
+    'listShown.other': '{count} parked items shown.',
     'status.pending': '',
     'status.waiting': 'waiting → {session} ({reason})',
     'status.inBox': 'in the chat box of {session}',
@@ -58,7 +59,7 @@ export const MESSAGES = {
     'toast.boxBusy': '#{n} is ready, but your chat box has text. Clear it.',
     'toast.notDelivered': '#{n} was not delivered: {reason}',
     'toast.notSaved': 'Park could not save the change to #{n} ({reason}). It will keep trying.',
-    statusLine: 'park: {count} · {waiting} waiting',
+    statusLine: '{count} · {waiting} waiting',
   },
   es: {
     'cmd.description': 'Aparta una idea para después, sin interrumpir la sesión',
@@ -84,7 +85,8 @@ export const MESSAGES = {
     listEmpty: 'No hay nada apartado.',
     listHeader: 'Apartados ({count})',
     listRow: '#{n} {text} {status}',
-    listShown: 'Se muestran {count} elementos apartados.',
+    'listShown.one': 'Se muestra {count} elemento apartado.',
+    'listShown.other': 'Se muestran {count} elementos apartados.',
     'status.pending': '',
     'status.waiting': 'en espera → {session} ({reason})',
     'status.inBox': 'en el cuadro de chat de {session}',
@@ -112,7 +114,7 @@ export const MESSAGES = {
     'toast.boxBusy': '#{n} está listo, pero tu cuadro de chat tiene texto. Bórralo.',
     'toast.notDelivered': 'No se entregó #{n}: {reason}',
     'toast.notSaved': 'Park no pudo guardar el cambio de #{n} ({reason}). Lo seguirá intentando.',
-    statusLine: 'park: {count} · {waiting} en espera',
+    statusLine: '{count} · {waiting} en espera',
   },
 }
 

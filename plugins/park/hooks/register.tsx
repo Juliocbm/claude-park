@@ -832,7 +832,7 @@ async function list ($: Engine): Promise<{ text: string }> {
       $.ui.log(t(lang, 'listRow', { n: i + 1, text: item.text, status: statusOf(item, sessions) }).trimEnd())
     })
   }
-  return { text: t(lang, 'listShown', { count: items.length }) }
+  return { text: t(lang, items.length === 1 ? 'listShown.one' : 'listShown.other', { count: items.length }) }
 }
 
 function statusOf (item: Item, sessions: Map<string, SessionRecord>): string {
