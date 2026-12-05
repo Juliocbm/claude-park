@@ -136,7 +136,7 @@ claude --plugin-dir <clone>/plugins/park
 **The VS Code window** is a separate extension (`.vsix`). Download `park-<version>.vsix` from this repository's
 [Releases](https://github.com/Juliocbm/claude-park/releases) page (releases appear once published; the first one
 comes after the live test), then run **Extensions: Install from VSIX…** from VS Code's command palette. It's optional:
-without it, Park works with the terminal commands. To open and deliver to conversations, the window needs the plugin.
+without it, Park works with the terminal commands. The window and the plugin share the same pile (`~/.park`), so what you park with `/park` shows up in the window and vice versa. Delivering to a conversation that is already open needs the plugin (that session delivers the text when Claude is free); new and closed conversations work without it. A new terminal conversation receives the text immediately; a new VS Code conversation leaves it in the box for you to press Enter.
 
 **Requirements:** Claude Code 2.1.332 or newer for the plugin (the version Park was tested with), in VS Code or in the
 terminal; VS Code 1.74 or newer for the window.

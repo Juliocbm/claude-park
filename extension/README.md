@@ -14,7 +14,7 @@ Download `park-<version>.vsix` from the [Releases](https://github.com/Juliocbm/c
 
 ## Requirements
 
-VS Code 1.74 or newer. Opening and delivering to Claude sessions needs the **park** plugin installed in Claude Code (`/plugin marketplace add Juliocbm/claude-park`, then `/plugin install park@claude-park`).
+VS Code 1.74 or newer. Delivering to a Claude session that is already open needs the **park** plugin installed in Claude Code (`/plugin marketplace add Juliocbm/claude-park`, then `/plugin install park@claude-park`); new and closed sessions work without it. A new terminal session receives the text immediately; a new VS Code session leaves it in the box for you to press Enter. The window and the plugin share the same pile (`~/.park`).
 
 Full documentation: [README](https://github.com/Juliocbm/claude-park#readme) · [Español](https://github.com/Juliocbm/claude-park/blob/main/README.es.md)
 
