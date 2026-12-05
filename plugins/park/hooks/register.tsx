@@ -23,8 +23,9 @@ type SessionState = 'busy' | 'background' | 'idle'
 type SessionRecord = { id: string; name: string; state: SessionState; beat: number }
 // La longitud máxima del nombre de la sesión, que sale del primer mensaje del dueño
 const NAME_MAX = 40
-// Un mensaje que no escribió el dueño: el registro de un comando o un recordatorio del sistema
-const NOT_OWNER_TEXT = /^<(?:command-|local-command|system-reminder)/
+// Un bloque `<etiqueta>…</etiqueta>` al principio de una línea: lo que el motor o una extensión
+// ponen en un mensaje del dueño (el registro de un comando, un recordatorio, `<browser_instruction>`)
+const TAGGED_BLOCK = /^[ \t]*<([A-Za-z][\w:.-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gm
 // Lo que el dueño escribe: en la terminal, desde Remote Control, o desde un anfitrión del SDK como VS Code
 const OWNER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 // Cada cuánto mira una sesión libre si le toca un elemento (ms)
@@ -350,15 +351,23 @@ async function saveRecord (beat: number): Promise<void> {
   await store.saveSession({ v: 1, id: sessionId, slug, root, name: sessionName, account, surface, state: sessionState, beat })
 }
 
-/** La primera línea, hasta 40 caracteres, del texto. */
+/**
+ * La primera línea que escribió el dueño, hasta 40 caracteres: sin los bloques con etiqueta y sin
+ * las líneas que empiezan con `<` (R24). Vacío si el texto no trae ninguna.
+ */
 function nameOf (text: string): string {
-  return [...(text.trim().split(/\r?\n/)[0] ?? '').trim()].slice(0, NAME_MAX).join('')
+  const line = text.replace(TAGGED_BLOCK, '').split(/\r?\n/).map(part => part.trim()).find(part => part !== '' && !part.startsWith('<'))
+  return [...(line ?? '')].slice(0, NAME_MAX).join('')
 }
 
-/** Del primer mensaje que escribió el dueño: ni una respuesta de herramienta ni el registro de un comando. */
+/** Del primer mensaje del dueño (no una respuesta de herramienta) que da un nombre. */
 function nameFromMessages (messages: { role: string; text: string; toolResults?: unknown[] }[]): string {
-  const first = messages.find(m => m.role === 'user' && (m.toolResults?.length ?? 0) === 0 && m.text.trim() !== '' && !NOT_OWNER_TEXT.test(m.text.trim()))
-  return first === undefined ? '' : nameOf(first.text)
+  for (const m of messages) {
+    if (m.role !== 'user' || (m.toolResults?.length ?? 0) > 0) continue
+    const name = nameOf(m.text)
+    if (name !== '') return name
+  }
+  return ''
 }
 
 /** Un aviso con estado final saca su tarea de la cuenta; si era la última, la sesión puede recibir. */

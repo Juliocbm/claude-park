@@ -474,6 +474,35 @@ test('sin mensajes al arrancar, el nombre sale del primer prompt del dueño y no
   expect(w.record().name).toBe('arreglar el login')
 })
 
+// El bloque que una extensión (Claude in Chrome) pone delante del primer mensaje del dueño
+const INJECTED = ['<browser_instruction># Claude in Chrome', '', 'Use the browser tools to read pages.', '- Never type passwords', '</browser_instruction>'].join('\n')
+
+test('R24: el nombre salta el bloque inyectado delante del mensaje y toma la primera línea del dueño', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: `${INJECTED}\narreglar el login\notra línea`, toolUses: [] }]
+  await start($)
+  expect(w.record().name).toBe('arreglar el login')
+})
+
+test('R24: un mensaje que solo trae etiquetas no da nombre: sale del siguiente, sin sus líneas que empiezan con <', async ($, on) => {
+  const w = world(on)
+  w.session.messages = [
+    { role: 'user', text: INJECTED, toolUses: [] },
+    { role: 'user', text: '<nota sin cierre\n  revisar el webhook  \nmás', toolUses: [] }
+  ]
+  await start($)
+  expect(w.record().name).toBe('revisar el webhook')
+})
+
+test('R24: en el primer prompt del dueño (VS Code) también se salta lo inyectado', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await $.prompt.submit({ text: INJECTED, wait: false, origin: { kind: 'sdk' } })
+  expect(w.record().name).toBe('')
+  await $.prompt.submit({ text: `${INJECTED}\nsegunda idea`, wait: false, origin: { kind: 'sdk' } })
+  expect(w.record().name).toBe('segunda idea')
+})
+
 test('el latido se escribe cada BEAT_MS', async ($, on) => {
   const w = world(on)
   await start($)
