@@ -1793,3 +1793,26 @@ test('D3: run sin número con elementos que no se pueden ejecutar responde nothi
   expect((await park($, 'run')).text).toBe(t('en', 'nothingToRun'))
   expect(w.asks).toEqual([])
 })
+
+test('R30: tras una lista, los avisos de entrega dicen el número de esa lista, y ese número es el que toman los comandos', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const pile = [{ type: 'add', id: 'x-ext:0', text: 'a' }, { type: 'add', id: 'x-ext:1', text: 'b' }]
+  writeExt(w, pile)
+  await start($)
+  await park($, 'list')
+  // otro escritor pone uno nuevo arriba y manda el #2 de la lista a esta sesión
+  writeExt(w, [...pile, { type: 'add', id: 'x-ext:2', text: 'x' }, { type: 'move', id: 'x-ext:2', before: 'x-ext:0' }, { type: 'run', id: 'x-ext:1', target: 's1' }])
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['b'])
+  expect(w.toasts).toEqual([t('en', 'toast.inBox', { n: 2 })])
+  expect((await park($, 'cancel 2')).text).toBe(t('en', 'cancelled', { n: 2 }))
+  expect(types(w)).toEqual(['in-box x-ext:1', 'cancel x-ext:1'])
+  // uno que la lista no mostró toma el número que sigue
+  writeExt(w, [...pile, { type: 'add', id: 'x-ext:2', text: 'x' }, { type: 'move', id: 'x-ext:2', before: 'x-ext:0' }, { type: 'run', id: 'x-ext:1', target: 's1' }, { type: 'run', id: 'x-ext:2', target: 's1' }])
+  await w.clock.advance(POLL)
+  // el '' es la caja que vació el cancel (C4)
+  expect(w.fills).toEqual(['b', '', 'x'])
+  expect(w.toasts.at(-1)).toBe(t('en', 'toast.inBox', { n: 3 }))
+  expect((await park($, 'cancel 3')).text).toBe(t('en', 'cancelled', { n: 3 }))
+  expect(types(w).at(-1)).toBe('cancel x-ext:2')
+})

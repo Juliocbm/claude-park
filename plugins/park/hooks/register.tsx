@@ -463,7 +463,7 @@ async function deliverNext (): Promise<void> {
   await endFinishedAgents()
   const item = pickDelivery(items, sessionId, { ...currentTurn(), background: backgroundTasks.size })
   if (item === null) return showStatus(items)
-  const n = items.indexOf(item) + 1
+  const n = numberOf(item, items)
   if (settings.delivery === 'send') await send(item, n)
   else await putInBox(item, n)
   showStatus((await pile()).items)
@@ -560,7 +560,7 @@ async function settleBox (text: string, isCommand: boolean): Promise<void> {
   const { items } = await pile()
   const item = items.find(other => other.status === 'in-box' && other.target === sessionId)
   if (item === undefined || (isCommand && !isSlashText(item.text))) return
-  const n = items.indexOf(item) + 1
+  const n = numberOf(item, items)
   if (matchesParked(item.text, text)) await record('sent', item.id, { session: sessionId, text }, n)
   else await record('back', item.id, {}, n)
   showStatus((await pile()).items)
@@ -603,6 +603,17 @@ function numbered (items: Item[]): (Item | undefined)[] {
   if (shownIds === undefined) return items
   const byId = new Map(items.map(item => [item.id, item]))
   return shownIds.map(id => byId.get(id))
+}
+
+/**
+ * El número con que esta sesión nombra un elemento en sus avisos: su lugar en la última lista
+ * mostrada (si esa lista no lo tenía, toma el número que sigue, como lo que se aparca después);
+ * sin lista mostrada, su lugar en la pila. Así un número de un aviso es el que toman los comandos (R30).
+ */
+function numberOf (item: Item, items: Item[]): number {
+  if (shownIds === undefined) return items.indexOf(item) + 1
+  const i = shownIds.indexOf(item.id)
+  return i >= 0 ? i + 1 : shownIds.push(item.id)
 }
 
 /** Tras un comando que tocó el elemento #n: su primera línea, solo en `ui.log` (el modelo no la lee). */
