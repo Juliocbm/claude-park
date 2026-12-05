@@ -85,6 +85,10 @@ let host: {
 let home = ''
 let root = ''
 let slug = ''
+// El escritor de esta sesión en este proceso, `s-<sessionId>-<8 al azar>` (R31): dos procesos con la
+// misma sesión (dos ventanas, una recarga) nunca escriben el mismo archivo. Las entregas siguen
+// yendo a `sessionId`.
+let writer = ''
 let beatTimer: { cancel: () => void } | undefined
 let pollTimer: { cancel: () => void } | undefined
 // Después de `session.end` no se escribe otro latido (el último lleva `beat: 0`) ni se entrega nada
@@ -307,6 +311,7 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
   slug = workspaceSlug(root)
   closed = false
   shownIds = undefined
+  writer = `s-${id}-${randomTag()}`
   store = createStore({
     fs: {
       read: (path: string) => $.fs.read(path),
@@ -316,12 +321,17 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
     },
     base: `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/.park`,
     slug,
-    writer: `s-${id}`,
+    writer,
     root
   })
   account = accountLabel(await $.env.get('CLAUDE_CONFIG_DIR'))
   // Si todavía no se puede leer la conversación, el nombre sale del primer `prompt.submit`
   sessionName = nameFromMessages(await $.session.messages().catch(() => []))
+}
+
+/** 8 caracteres al azar en base 36, nuevos cada vez que se abre una sesión (R31). */
+function randomTag (): string {
+  return Array.from({ length: 8 }, () => Math.floor(Math.random() * 36).toString(36)).join('')
 }
 
 /** El latido, y la mirada a la pila cada `POLL_MS` mientras la sesión está libre. */
@@ -598,7 +608,6 @@ async function snapshot (now: number) {
     return record !== undefined && isAlive(record, now)
   }
   // Lo que esta sesión entregó y aún no pudo guardar cuenta como guardado, después de lo suyo
-  const writer = `s-${sessionId}`
   const pending = unsaved.map(({ type, id, data, at }) => ({ ...data, v: 1, w: writer, n: Number.MAX_SAFE_INTEGER, at, type, id }))
   const { items, sent }: { items: Item[]; sent: Item[] } = reduce([...events, ...pending], alive)
   return { items, sent, sessions: byId }

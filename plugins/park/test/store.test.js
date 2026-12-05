@@ -300,3 +300,21 @@ test('R29: ningún archivo llega a 4 MiB: un evento que no cabe va al siguiente 
   // lo siguiente se guarda con normalidad
   assert.equal((await s.append('add', null, { text: 'chico' }, 3)).n, 2)
 })
+
+test('R31: dos procesos de la misma sesión, cada uno con su escritor, agregan a la vez y load ve todo', async () => {
+  const fs = memFs()
+  const p1 = mk(fs, 's-x-aaaaaaaa')
+  const p2 = mk(fs, 's-x-bbbbbbbb')
+  const jobs = []
+  for (let i = 0; i < 5; i++) {
+    jobs.push(p1.append('add', null, { text: `p1-${i}` }, i))
+    jobs.push(p2.append('add', null, { text: `p2-${i}` }, i))
+  }
+  await Promise.all(jobs)
+  assert.ok(fs.files.has(`${DIR}/s-x-aaaaaaaa.jsonl`) && fs.files.has(`${DIR}/s-x-bbbbbbbb.jsonl`))
+  const events = await mk(fs, 's-x-cccccccc').load()
+  assert.equal(events.length, 10)
+  assert.equal(new Set(events.map((e) => e.id)).size, 10)
+  const { items } = reduce(events, () => true)
+  assert.deepEqual(items.map((i) => i.text).sort(), ['p1-0', 'p1-1', 'p1-2', 'p1-3', 'p1-4', 'p2-0', 'p2-1', 'p2-2', 'p2-3', 'p2-4'])
+})

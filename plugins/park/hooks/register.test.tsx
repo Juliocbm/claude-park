@@ -16,7 +16,6 @@ const ROOT = String.raw`C:\Proyectos\Demo`
 const wsOf = (root: string) => `C:/Users/tester/.park/ws/${workspaceSlug(root)}`
 const SLUG = workspaceSlug('c:/proyectos/demo')
 const WS = wsOf('c:/proyectos/demo')
-const LOG = `${WS}/log/s-s1.jsonl`
 
 type Lang = 'en' | 'es'
 
@@ -190,9 +189,22 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     }
   })
 
-  const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
+  // El registro propio de la sesión `id`: `s-<id>-<8 al azar>.jsonl`, uno por proceso (R31); si hay varios, el
+  // último que se escribió (el de este proceso)
+  const logOf = (id = 's1') => {
+    const prefix = `${WS}/log/s-${id}-`
+    return [...files.keys()]
+      .filter(file => file.startsWith(prefix) && /^[a-z0-9]{8}[.]jsonl$/.test(file.slice(prefix.length)))
+      .sort((a, b) => (stamps.get(b) ?? 0) - (stamps.get(a) ?? 0))[0]
+  }
+  const log = (id = 's1') => {
+    const file = logOf(id)
+    return file === undefined ? undefined : files.get(file)
+  }
+  const writer = (id = 's1') => logOf(id)?.slice(`${WS}/log/`.length, -'.jsonl'.length) ?? ''
+  const events = (id = 's1') => (log(id) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash, agent }
+  return { clock, files, log, writer, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash, agent }
 }
 type World = ReturnType<typeof world>
 
@@ -235,8 +247,8 @@ test('/park revisar logs escribe un add en el registro de la sesión y la respue
   const answer = await park($, 'revisar logs')
   expect(w.events()).toEqual([expect.objectContaining({
     type: 'add',
-    id: 's-s1:0',
-    w: 's-s1',
+    id: expect.stringMatching(/^s-s1-[a-z0-9]{8}:0$/),
+    w: expect.stringMatching(/^s-s1-[a-z0-9]{8}$/),
     at: 1_000,
     text: 'revisar logs',
     related: { session: 's1', name: '', account: 'default' }
@@ -299,14 +311,14 @@ test('foco 4: un número fuera de rango o mal escrito responde y no escribe nada
   await start($)
   await park($, 'uno')
   await park($, 'dos')
-  const before = w.files.get(LOG)
+  const before = w.log()
   expect((await park($, 'rm 99')).text).toBe(t('en', 'notFound', { n: 99 }))
   expect((await park($, 'edit 3 otro texto')).text).toBe(t('en', 'notFound', { n: 3 }))
   expect((await park($, 'up 99')).text).toBe(t('en', 'notFound', { n: 99 }))
   expect((await park($, 'mv 99 1')).text).toBe(t('en', 'notFound', { n: 99 }))
   const bad = await park($, 'mv 2')
   expect(bad.text).toMatch(/^Usage: \/park mv N M/)
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
 })
 
 test('/park mv 2 1 y luego list: el orden se invierte', { options: { language: 'en' } }, async ($, on) => {
@@ -338,9 +350,9 @@ test('up N sube un lugar; up 1 responde movido y no escribe (R7)', { options: { 
   expect((await park($, 'up 3')).text).toBe(t('en', 'moved', { n: 3 }))
   await park($, 'list')
   expect(lastRows(w.logs)).toEqual([row('en', 1, 'a'), row('en', 2, 'c'), row('en', 3, 'b')])
-  const before = w.files.get(LOG)
+  const before = w.log()
   expect((await park($, 'up 1')).text).toBe(t('en', 'moved', { n: 1 }))
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
 })
 
 test('edit y rm cambian la pila y responden sin el texto', { options: { language: 'en' } }, async ($, on) => {
@@ -353,8 +365,8 @@ test('edit y rm cambian la pila y responden sin el texto', { options: { language
   const removed = await park($, 'rm 2')
   expect(removed.text).toBe(t('en', 'removed', { n: 2 }))
   expect(w.events().slice(2)).toEqual([
-    expect.objectContaining({ type: 'edit', id: 's-s1:0', text: 'uno corregido' }),
-    expect.objectContaining({ type: 'remove', id: 's-s1:1' })
+    expect.objectContaining({ type: 'edit', id: `${w.writer()}:0`, text: 'uno corregido' }),
+    expect.objectContaining({ type: 'remove', id: `${w.writer()}:1` })
   ])
   await park($, 'list')
   expect(lastRows(w.logs)).toEqual([row('en', 1, 'uno corregido')])
@@ -364,9 +376,9 @@ test('sin argumentos responde la ayuda y no escribe', { options: { language: 'en
   const w = world(on)
   await start($)
   await park($, 'uno')
-  const before = w.files.get(LOG)
+  const before = w.log()
   expect((await park($, '')).text).toBe(MESSAGES.en['cmd.help'])
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
 })
 
 test('con language es las respuestas salen de MESSAGES.es', { options: { language: 'es' } }, async ($, on) => {
@@ -750,7 +762,7 @@ test('R12: tras /clear la sesión vieja se cierra y sigue una nueva con su regis
   expect(w.record('s1')).toMatchObject({ id: 's1', beat: 0, name: 'primera conversación' })
   expect(w.record('s2')).toMatchObject({ id: 's2', state: 'idle', name: '', beat: 1_000 })
   await park($, 'otra')
-  expect(w.files.get(`${WS}/log/s-s2.jsonl`)).toContain('"related":{"session":"s2","name":"","account":"default"}')
+  expect(w.log('s2')).toContain('"related":{"session":"s2","name":"","account":"default"}')
   // el latido de la nueva sesión sigue y el de la vieja no
   await w.clock.advance(5_000)
   expect(w.record('s2').beat).toBe(6_000)
@@ -1295,7 +1307,7 @@ test('run 1 hacia esta sesión escribe run, entrega al instante y responde queue
   expect(w.asks).toEqual([{ question: t('en', 'ask.where', { n: 1 }), options: [t('en', 'ask.thisSession'), t('en', 'ask.newSession')] }])
   expect(JSON.stringify(w.asks)).not.toContain('secreto')
   expect(w.events().map(e => e.type)).toEqual(['add', 'run', 'in-box'])
-  expect(w.events()[1]).toMatchObject({ id: 's-s1:0', target: 's1' })
+  expect(w.events()[1]).toMatchObject({ id: `${w.writer()}:0`, target: 's1' })
   expect(w.fills).toEqual(['secreto del dueño'])
   expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
 })
@@ -1326,7 +1338,7 @@ test('run 1 hacia otra sesión viva pregunta cuál por su nombre y manda el run 
   // con el latido más reciente primero, y sin la sesión que ya no late
   expect(w.asks[1]).toEqual({ question: t('en', 'ask.whichSession'), options: ['Bloque Cobros', 'Más reciente'] })
   expect(w.events().map(e => e.type)).toEqual(['add', 'run'])
-  expect(w.events()[1]).toMatchObject({ id: 's-s1:0', target: 's2' })
+  expect(w.events()[1]).toMatchObject({ id: `${w.writer()}:0`, target: 's2' })
   expect(w.fills).toEqual([])
   expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
 })
@@ -1364,10 +1376,10 @@ test('el nombre (o el id) escrito en Other elige la sesión; otro texto responde
   w.answers.push(t('en', 'ask.otherOpen'), 's2')
   await park($, 'run 1')
   expect(w.events()[1]).toMatchObject({ type: 'run', target: 's2' })
-  const before = w.files.get(LOG)
+  const before = w.log()
   w.answers.push(t('en', 'ask.otherOpen'), 'nadie')
   expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
 })
 
 test('run sin número ofrece los elementos por su número, sin el texto; lo escrito en Other es un número', { options: { language: 'en' } }, async ($, on) => {
@@ -1388,12 +1400,12 @@ test('si el dueño cierra el diálogo no se escribe nada y responde la ayuda', {
   liveSession(w, 's4', 'Otra más')
   await start($)
   await park($, 'uno')
-  const before = w.files.get(LOG)
+  const before = w.log()
   w.answers.push(null)
   expect((await park($, 'run 1')).text).toBe(MESSAGES.en['cmd.help'])
   w.answers.push(t('en', 'ask.otherOpen'), null)
   expect((await park($, 'run 1')).text).toBe(MESSAGES.en['cmd.help'])
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
   expect(w.copies).toEqual([])
 })
 
@@ -1401,9 +1413,9 @@ test('now N solo vale sobre un elemento en espera; sobre uno pendiente responde 
   const w = world(on)
   await start($)
   await park($, 'uno')
-  const before = w.files.get(LOG)
+  const before = w.log()
   expect((await park($, 'now 1')).text).toBe(t('en', 'notFound', { n: 1 }))
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
   // en espera de esta sesión, que sigue con trabajo en segundo plano: now lo suelta y se entrega
   await leaveInBackground($, w)
   w.answers.push(t('en', 'ask.thisSession'))
@@ -1415,7 +1427,7 @@ test('now N solo vale sobre un elemento en espera; sobre uno pendiente responde 
   await w.clock.settle()
   expect(answer.text).toBe(t('en', 'nowSet', { n: 1 }))
   expect(w.logs.slice(logged)).toEqual([row('en', 1, 'uno')])
-  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'now s-s1:0', 'in-box s-s1:0'])
+  expect(types(w)).toEqual(['add', 'run', 'now', 'in-box'].map(type => `${type} ${w.writer()}:0`))
   expect(w.fills).toEqual(['uno'])
 })
 
@@ -1430,9 +1442,9 @@ test('cancel N devuelve a pendiente un elemento en la caja; sobre uno pendiente 
   expect(types(w)).toEqual(['in-box x-ext:0', 'cancel x-ext:0'])
   await park($, 'list')
   expect(lastRows(w.logs)).toEqual([row('en', 1, 'uno', t('en', 'status.pending'))])
-  const before = w.files.get(LOG)
+  const before = w.log()
   expect((await park($, 'cancel 1')).text).toBe(t('en', 'notFound', { n: 1 }))
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
 })
 
 test('un run que no se pudo guardar cuenta para la siguiente entrega y se guarda después', { options: { language: 'en' } }, async ($, on) => {
@@ -1447,7 +1459,7 @@ test('un run que no se pudo guardar cuenta para la siguiente entrega y se guarda
   expect(w.fills).toEqual(['uno'])
   delete w.writes.log
   await w.clock.advance(POLL)
-  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'in-box s-s1:0'])
+  expect(types(w)).toEqual(['add', 'run', 'in-box'].map(type => `${type} ${w.writer()}:0`))
   expect(w.fills).toEqual(['uno'])
 })
 
@@ -1459,7 +1471,7 @@ test('en modo send, run hacia esta sesión libre termina enviado y sin cancel', 
   const answer = await park($, 'run 1')
   await w.clock.settle()
   expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
-  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'sent s-s1:0'])
+  expect(types(w)).toEqual(['add', 'run', 'sent'].map(type => `${type} ${w.writer()}:0`))
   expect(w.prompts.map(p => p.text)).toEqual(['uno'])
 })
 
@@ -1474,7 +1486,7 @@ test('en modo send, now sobre un elemento en espera termina enviado y sin cancel
   expect(w.prompts).toEqual([])
   expect((await park($, 'now 1')).text).toBe(t('en', 'nowSet', { n: 1 }))
   await w.clock.settle()
-  expect(types(w)).toEqual(['add s-s1:0', 'run s-s1:0', 'now s-s1:0', 'sent s-s1:0'])
+  expect(types(w)).toEqual(['add', 'run', 'now', 'sent'].map(type => `${type} ${w.writer()}:0`))
 })
 
 test('cancel sobre un elemento en espera lo devuelve a pendiente', { options: { language: 'en' } }, async ($, on) => {
@@ -1507,12 +1519,12 @@ test('dos sesiones con el mismo nombre se distinguen por su id; un prefijo ambig
   await park($, 'run 1')
   expect(w.asks[1]?.options).toEqual(['Cobros (ab12)', 'Cobros (ab34)'])
   expect(w.events()[1]).toMatchObject({ type: 'run', target: 'ab34' })
-  const before = w.files.get(LOG)
+  const before = w.log()
   for (const typed of ['Cobros', 'ab', '  ', 'zz']) {
     w.answers.push(t('en', 'ask.otherOpen'), typed)
     expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
   }
-  expect(w.files.get(LOG)).toBe(before)
+  expect(w.log()).toBe(before)
   w.answers.push(t('en', 'ask.otherOpen'), 'ab12')
   await park($, 'run 1')
   expect(w.events().at(-1)).toMatchObject({ type: 'run', target: 'ab12' })
@@ -1524,7 +1536,7 @@ test('si el elemento se quita mientras se contesta a dónde va, responde notFoun
   await park($, 'uno')
   // el dueño contesta; justo antes, otro escritor quita el elemento
   w.answers.push(t('en', 'ask.thisSession'))
-  w.onAsk.run = () => w.files.set(`${WS}/log/x-ext.jsonl`, JSON.stringify({ v: 1, w: 'x-ext', n: 0, at: 5_000, type: 'remove', id: 's-s1:0' }) + '\n')
+  w.onAsk.run = () => w.files.set(`${WS}/log/x-ext.jsonl`, JSON.stringify({ v: 1, w: 'x-ext', n: 0, at: 5_000, type: 'remove', id: `${w.writer()}:0` }) + '\n')
   const before = w.events().length
   expect((await park($, 'run 1')).text).toBe(t('en', 'notFound', { n: 1 }))
   expect(w.events().length).toBe(before)
@@ -1628,5 +1640,32 @@ test('R30: sin lista mostrada en esta sesión (tras /clear) los números van con
   w.session.id = 's2'
   await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
   expect((await park($, 'rm 1')).text).toBe(t('en', 'removed', { n: 1 }))
-  expect(w.files.get(`${WS}/log/s-s2.jsonl`)).toContain('"id":"x-ext:1"')
+  expect(w.log('s2')).toContain('"id":"x-ext:1"')
+})
+
+// ── Un escritor por proceso (R31) ──────────────────────────────────────────────
+
+test('R31: el escritor es de este proceso: otro proceso de la misma sesión tiene su archivo, nada se pisa y la pila ve los dos', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const OTHER = `${WS}/log/s-s1-zzzzzzzz.jsonl`
+  const other = JSON.stringify({ v: 1, w: 's-s1-zzzzzzzz', n: 0, at: 500, type: 'add', id: 's-s1-zzzzzzzz:0', text: 'del otro proceso' }) + '\n'
+  w.files.set(OTHER, other)
+  await start($)
+  await park($, 'de este proceso')
+  const first = w.writer()
+  expect(first).toMatch(/^s-s1-[a-z0-9]{8}$/)
+  expect(first).not.toBe('s-s1-zzzzzzzz')
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'add', id: `${first}:0`, w: first, text: 'de este proceso' })])
+  // el registro de la sesión sigue con su id: es el destino de las entregas
+  expect(w.record()).toMatchObject({ id: 's1' })
+  // al volver a abrirse (recarga del mod) es otro escritor, con su propio archivo
+  const mine = w.log()
+  await w.clock.advance(1)
+  await start($)
+  await park($, 'tras recargar')
+  expect(w.writer()).not.toBe(first)
+  expect(w.files.get(`${WS}/log/${first}.jsonl`)).toBe(mine)
+  expect(w.files.get(OTHER)).toBe(other)
+  await park($, 'list')
+  expect(lastRows(w.logs)).toEqual([row('en', 1, 'del otro proceso'), row('en', 2, 'de este proceso'), row('en', 3, 'tras recargar')])
 })
