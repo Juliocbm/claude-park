@@ -9,6 +9,7 @@ import { t } from '../../plugins/park/src/core/i18n.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { createStore } from '../../plugins/park/src/core/store.js';
 import { toEvent, type PageMessage } from './actions.ts';
+import { coalesce } from './coalesce.ts';
 import {
   destinationsFor,
   findClaudeExecutable,
@@ -69,9 +70,6 @@ class Pile implements vscode.Disposable {
   private watchers: FSWatcher[] = [];
   private debounce: NodeJS.Timeout | undefined;
   private poll: NodeJS.Timeout | undefined;
-  private refreshing = false;
-  private again = false;
-  private forceAgain = false;
   private warned = false;
   private gen = 0;
   private key = '';
@@ -193,25 +191,13 @@ class Pile implements vscode.Disposable {
     this.watchers = [];
   }
 
-  /** Rereads the pile and posts it. On a read error the last good model stays and one warning is shown. */
-  async refresh(force: boolean): Promise<void> {
-    if (this.refreshing) {
-      this.again = true;
-      this.forceAgain ||= force;
-      return;
-    }
-    this.refreshing = true;
-    try {
-      do {
-        this.again = false;
-        const forced = force || this.forceAgain;
-        this.forceAgain = false;
-        force = false;
-        await this.refreshOnce(forced);
-      } while (this.again);
-    } finally {
-      this.refreshing = false;
-    }
+  /**
+   * Rereads the pile and posts it. On a read error the last good model stays and one warning is shown. One read at a
+   * time; a call made while one runs resolves after the next read, so its caller sees the pile as of its call.
+   */
+  private readonly refreshQueue = coalesce((force) => this.refreshOnce(force));
+  refresh(force: boolean): Promise<void> {
+    return this.refreshQueue(force);
   }
 
   private async refreshOnce(force: boolean): Promise<void> {
