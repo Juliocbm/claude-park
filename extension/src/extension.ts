@@ -12,6 +12,8 @@ import { toEvent, type PageMessage } from './actions.ts';
 import {
   destinationsFor,
   findClaudeExecutable,
+  handoffTarget,
+  newHandoffToken,
   terminalSpec,
   openQuery,
   type Destination,
@@ -360,15 +362,22 @@ class Pile implements vscode.Disposable {
       return;
     }
     let target: string;
+    // The VS Code link carries the text (it leaves the pile as `sent`); a terminal gets no text (W10): its session's
+    // park plugin claims the handoff target and delivers the item like any other.
+    let carried: boolean;
     try {
       if (d.kind === 'newVscode') {
         target = 'new-vscode';
+        carried = true;
         await this.openLink(openQuery(text));
       } else if (claudePath !== null) {
-        target = d.kind === 'resume' ? d.id : 'new-terminal';
-        const spec = terminalSpec(d.kind === 'resume' ? 'resume' : 'new', text, {
+        const handoff = newHandoffToken();
+        target = handoffTarget(handoff);
+        carried = false;
+        const spec = terminalSpec(d.kind === 'resume' ? 'resume' : 'new', {
           id: d.kind === 'resume' ? d.id : undefined,
           account: d.kind === 'resume' ? d.account : undefined,
+          handoff,
           home: homedir(),
           root: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? place.root, // the real path, not the normalized one
           claudePath,
@@ -377,6 +386,7 @@ class Pile implements vscode.Disposable {
       } else if (d.kind === 'resume') {
         // Best effort, unverified live: the Claude Code link with session=<id>&prompt=...
         target = d.id;
+        carried = true;
         await this.openLink(openQuery(text, d.id));
         if (!this.warnedNoClaude) {
           this.warnedNoClaude = true;
@@ -390,12 +400,13 @@ class Pile implements vscode.Disposable {
       void vscode.window.showWarningMessage(t(lang, 'ext.openError'));
       return; // nothing written: the item stays in the pile
     }
-    // `sent` only applies from waiting/in-box, so the item first goes to `waiting` on the synthetic target.
-    // One timestamp for the pair.
+    // `sent` only applies from waiting/in-box, so the item first goes to `waiting` on the target. One timestamp for
+    // the pair. Without the plugin in the terminal session nobody claims the handoff target, so the item shows
+    // pending again: nothing is lost.
     const at = Date.now();
     await this.write(lang, async () => {
       await store.append('run', id, { target }, at);
-      await store.append('sent', id, { session: target, text }, at);
+      if (carried) await store.append('sent', id, { session: target, text }, at);
     });
     await this.refresh(false);
   }

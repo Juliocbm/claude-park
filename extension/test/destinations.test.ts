@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reduce } from '../../plugins/park/src/core/events.js';
-import { destinationsFor, findClaudeExecutable, isAccountName, isSessionId, openQuery, terminalSpec } from '../src/destinations.ts';
+import {
+  destinationsFor,
+  findClaudeExecutable,
+  handoffTarget,
+  isAccountName,
+  isSessionId,
+  newHandoffToken,
+  openQuery,
+  terminalSpec,
+} from '../src/destinations.ts';
 
 const NOW = 1_000_000;
 const root = '/work/app';
@@ -39,20 +48,45 @@ test('without related: open sessions then the two new ones', () => {
 
 const NASTY = 'a "b" & c | d; e\nf';
 
-test('Foco 5: terminal text is a single shellArgs element', () => {
-  const s = terminalSpec('new', NASTY, { home: 'C:/Users/x', root, claudePath: 'C:\\x\\claude.exe' });
-  assert.deepEqual(s.shellArgs, ['--', NASTY]);
+const TOKEN = 'k3j9x0a1b2c3d4e5';
+
+test('W10: a new terminal session starts with no arguments; the handoff token goes in env', () => {
+  const s = terminalSpec('new', { handoff: TOKEN, home: 'C:/Users/x', root, claudePath: 'C:\\x\\claude.exe' });
+  assert.deepEqual(s.shellArgs, []);
   assert.equal(s.shellPath, 'C:\\x\\claude.exe');
   assert.equal(s.cwd, root);
-  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: null });
+  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: null, PARK_HANDOFF: TOKEN });
 });
 
-test('W7: texts starting with - stay one element after --', () => {
-  const o = { id: UUID, home: 'C:/Users/x', root, claudePath: '/c' };
-  for (const text of ['- revisar X', '--dangerously-skip-permissions', '-p']) {
-    assert.deepEqual(terminalSpec('new', text, o).shellArgs, ['--', text]);
-    assert.deepEqual(terminalSpec('resume', text, o).shellArgs, ['-r', UUID, '--', text]);
+test('W10: the token is in env and never in shellArgs (new and resume)', () => {
+  const o = { id: UUID, account: '.claude-cuenta3', handoff: TOKEN, home: 'C:/Users/x', root, claudePath: '/c' };
+  for (const kind of ['new', 'resume'] as const) {
+    const s = terminalSpec(kind, o);
+    assert.equal(s.env.PARK_HANDOFF, TOKEN, kind);
+    assert.ok(!s.shellArgs.some((arg) => arg.includes(TOKEN)), kind);
+    assert.ok(!s.shellArgs.includes('--'), kind);
   }
+});
+
+test('W10: handoff tokens are 16 base-36 characters and the target is handoff:<token>', () => {
+  for (const random of [() => 0, () => 0.5, () => 0.999999999, Math.random]) {
+    assert.match(newHandoffToken(random), /^[0-9a-z]{16}$/);
+  }
+  assert.notEqual(newHandoffToken(), newHandoffToken());
+  assert.equal(handoffTarget(TOKEN), `handoff:${TOKEN}`);
+});
+
+test('W10: a handoff run alone keeps the item in the pile: pending for every reader until a session claims it', () => {
+  const add = { type: 'add', id: 'i1', n: 1, at: 1, w: 'w', text: NASTY };
+  const handoff = { type: 'run', id: 'i1', n: 2, at: 2, w: 'w', target: handoffTarget(TOKEN) };
+  const alive = (id: string) => id === 's9';
+  const before = reduce([add, handoff] as never, alive);
+  assert.deepEqual(before.items.map((i) => [i.status, i.target]), [['pending', null]]);
+  assert.equal(before.sent.length, 0);
+  // the session that started with the token writes a run toward itself
+  const claim = { type: 'run', id: 'i1', n: 0, at: 3, w: 's-s9-abcd1234', target: 's9' };
+  const after = reduce([add, handoff, claim] as never, alive);
+  assert.deepEqual(after.items.map((i) => [i.status, i.target, i.text]), [['waiting', 's9', NASTY]]);
 });
 
 test('W6: openQuery round-trips through URLSearchParams', () => {
@@ -93,12 +127,12 @@ test('findClaudeExecutable', () => {
   assert.equal(findClaudeExecutable('', 'linux', () => true), null);
 });
 
-test('terminalSpec resume: args and CLAUDE_CONFIG_DIR', () => {
-  const o = { id: 'abc', account: '.claude-cuenta3', home: 'C:/Users/x', root, claudePath: '/c' };
-  const s = terminalSpec('resume', 't', o);
-  assert.deepEqual(s.shellArgs, ['-r', 'abc', '--', 't']);
-  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: 'C:/Users/x/.claude-cuenta3' });
-  assert.deepEqual(terminalSpec('resume', 't', { ...o, account: 'default' }).env, { CLAUDE_CONFIG_DIR: null });
+test('terminalSpec resume: only -r <id>, CLAUDE_CONFIG_DIR and the token', () => {
+  const o = { id: 'abc', account: '.claude-cuenta3', handoff: TOKEN, home: 'C:/Users/x', root, claudePath: '/c' };
+  const s = terminalSpec('resume', o);
+  assert.deepEqual(s.shellArgs, ['-r', 'abc']);
+  assert.deepEqual(s.env, { CLAUDE_CONFIG_DIR: 'C:/Users/x/.claude-cuenta3', PARK_HANDOFF: TOKEN });
+  assert.deepEqual(terminalSpec('resume', { ...o, account: 'default' }).env, { CLAUDE_CONFIG_DIR: null, PARK_HANDOFF: TOKEN });
 });
 
 test('two-event outcome: run(synthetic) then sent leaves the item in sent, not items', () => {
@@ -114,9 +148,9 @@ test('two-event outcome: run(synthetic) then sent leaves the item in sent, not i
 test('two-event outcome from waiting too (same timestamp)', () => {
   const add = { type: 'add', id: 'i1', n: 1, at: 1, w: 'w', text: 'hi' };
   const wait = { type: 'run', id: 'i1', n: 2, at: 2, w: 'w', target: 'some-session' };
-  const run = { type: 'run', id: 'i1', n: 3, at: 5, w: 'w', target: 'new-terminal' };
-  const sent = { type: 'sent', id: 'i1', n: 4, at: 5, w: 'w', session: 'new-terminal', text: 'hi' };
+  const run = { type: 'run', id: 'i1', n: 3, at: 5, w: 'w', target: 'new-vscode' };
+  const sent = { type: 'sent', id: 'i1', n: 4, at: 5, w: 'w', session: 'new-vscode', text: 'hi' };
   const r = reduce([add, wait, run, sent] as never, () => false);
   assert.equal(r.items.length, 0);
-  assert.equal(r.sent[0].sentSession, 'new-terminal');
+  assert.equal(r.sent[0].sentSession, 'new-vscode');
 });

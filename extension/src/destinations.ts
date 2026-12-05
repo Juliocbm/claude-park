@@ -112,9 +112,25 @@ export function findClaudeExecutable(
   return null;
 }
 
+/** A handoff token for a terminal session: 16 base-36 characters, new for every terminal the window opens. */
+export function newHandoffToken(random: () => number = Math.random): string {
+  let token = '';
+  for (let i = 0; i < 16; i++) token += Math.floor(random() * 36).toString(36);
+  return token;
+}
+
+/**
+ * Where the window leaves an item for a terminal session it opened: no session has this id, so every reader sees the
+ * item pending until the park plugin in the session started with `PARK_HANDOFF=<token>` writes a `run` toward itself.
+ */
+export function handoffTarget(token: string): string {
+  return `handoff:${token}`;
+}
+
 export interface TerminalOpts {
   id?: string;
   account?: string;
+  handoff: string;
   home: string;
   root: string;
   claudePath: string;
@@ -125,25 +141,25 @@ export interface TerminalSpec {
   shellPath: string;
   shellArgs: string[];
   cwd: string;
-  env?: Record<string, string | null>;
+  env: Record<string, string | null>;
 }
 
 /**
- * The terminal for a new or resumed session. `root` is the real workspace folder path (the terminal's cwd). The text is
- * one `shellArgs` element after `--` (so a text starting with `-` is never an option): no shell ever sees it. The
- * default account deletes an inherited CLAUDE_CONFIG_DIR (`null`), so resume never lands in another account.
+ * The terminal for a new or resumed session. `root` is the real workspace folder path (the terminal's cwd). No item
+ * text goes on the command line: the session starts with `PARK_HANDOFF=<token>` and its park plugin claims the items
+ * waiting for `handoff:<token>`, then delivers them like any other (box or send). The default account deletes an
+ * inherited CLAUDE_CONFIG_DIR (`null`), so resume never lands in another account.
  */
-export function terminalSpec(kind: 'new' | 'resume', text: string, opts: TerminalOpts): TerminalSpec {
-  const spec: TerminalSpec = {
+export function terminalSpec(kind: 'new' | 'resume', opts: TerminalOpts): TerminalSpec {
+  const configDir =
+    !opts.account || opts.account === 'default'
+      ? null
+      : `${opts.home.replace(/\\/g, '/').replace(/(.)\/+$/, '$1')}/${opts.account}`;
+  return {
     name: 'Claude Code',
     shellPath: opts.claudePath,
-    shellArgs: kind === 'resume' ? ['-r', String(opts.id), '--', text] : ['--', text],
+    shellArgs: kind === 'resume' ? ['-r', String(opts.id)] : [],
     cwd: opts.root,
+    env: { CLAUDE_CONFIG_DIR: configDir, PARK_HANDOFF: opts.handoff },
   };
-  if (!opts.account || opts.account === 'default') {
-    spec.env = { CLAUDE_CONFIG_DIR: null };
-  } else {
-    spec.env = { CLAUDE_CONFIG_DIR: `${opts.home.replace(/\\/g, '/').replace(/(.)\/+$/, '$1')}/${opts.account}` };
-  }
-  return spec;
 }

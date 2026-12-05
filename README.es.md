@@ -137,9 +137,10 @@ claude --plugin-dir <clon>/plugins/park
 publican; el primero llega después de la prueba en vivo) y ejecuta **Extensions: Install from VSIX…** en la paleta de
 comandos de VS Code. Es opcional: sin ella, Park funciona con los comandos de la terminal. La ventanita y el plugin
 comparten la misma pila (`~/.park`): lo que aparcas con `/park` aparece en la ventanita y al revés. Entregar a una
-conversación que ya está abierta necesita el plugin (esa sesión entrega el texto cuando Claude queda libre); las
-conversaciones nuevas y las cerradas funcionan sin él. Una conversación nueva en terminal recibe el texto de inmediato;
-una nueva en VS Code lo deja en la caja para que des Enter.
+conversación que ya está abierta necesita el plugin (esa sesión entrega el texto cuando Claude queda libre), y también
+una conversación que la ventanita abre en una terminal, nueva o reabierta: la terminal arranca sin el texto y el plugin
+de esa sesión lo pone en la caja, o lo envía si tu opción de entrega es `send`. Sin el plugin ahí, la idea se queda en
+la pila. Una conversación nueva en VS Code funciona sin el plugin y deja el texto en la caja para que des Enter.
 
 **Requisitos:** Claude Code 2.1.332 o posterior para el plugin (la versión con la que se probó Park), en VS Code o en
 la terminal; VS Code 1.74 o posterior para la ventanita.
