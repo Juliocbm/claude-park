@@ -1,0 +1,9 @@
+{
+  "displayName": "Park",
+  "description": "A shared pile of things to come back to, from Claude Code and VS Code.",
+  "container.title": "Park",
+  "view.name": "Pile",
+  "cmd.add": "Park: Add to the pile",
+  "cmd.focus": "Park: Show the pile",
+  "config.language": "Language of the Park view. \"auto\" follows the VS Code display language."
+}

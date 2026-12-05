@@ -1,0 +1,9 @@
+{
+  "displayName": "Park",
+  "description": "Una pila compartida de cosas a las que volver, desde Claude Code y VS Code.",
+  "container.title": "Park",
+  "view.name": "Pila",
+  "cmd.add": "Park: Agregar a la pila",
+  "cmd.focus": "Park: Mostrar la pila",
+  "config.language": "Idioma de la vista de Park. \"auto\" sigue el idioma de VS Code."
+}

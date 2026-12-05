@@ -1,0 +1,60 @@
+{
+  "name": "park",
+  "displayName": "%displayName%",
+  "description": "%description%",
+  "version": "0.1.0",
+  "publisher": "juliocbm",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/extension.cjs",
+  "engines": {
+    "vscode": "^1.74.0",
+    "node": ">=22.18"
+  },
+  "categories": ["Other"],
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "park", "title": "%container.title%", "icon": "media/park.svg" }
+      ]
+    },
+    "views": {
+      "park": [
+        { "type": "webview", "id": "park.pile", "name": "%view.name%" }
+      ]
+    },
+    "commands": [
+      { "command": "park.add", "title": "%cmd.add%" },
+      { "command": "park.focus", "title": "%cmd.focus%" }
+    ],
+    "keybindings": [
+      { "command": "park.add", "key": "ctrl+alt+p", "mac": "cmd+alt+p" }
+    ],
+    "configuration": {
+      "title": "Park",
+      "properties": {
+        "park.language": {
+          "type": "string",
+          "enum": ["auto", "en", "es"],
+          "default": "auto",
+          "description": "%config.language%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "build": "npm run check-types && node esbuild.mjs",
+    "test": "node --test \"test/*.test.ts\"",
+    "package": "vsce package",
+    "vscode:prepublish": "npm run check-types && node esbuild.mjs --production"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/vscode": "1.74.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

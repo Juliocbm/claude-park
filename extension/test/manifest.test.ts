@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { workspaceSlug, normalizeRoot } from '../../plugins/park/src/core/workspace.js';
+import { renderShell } from '../src/html.ts';
+
+const read = (f: string) => JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
+const pkg = read('package.json');
+
+test('manifest contributes', () => {
+  const c = pkg.contributes;
+  assert.equal(pkg.name, 'park');
+  assert.equal(pkg.license, 'MIT');
+  assert.deepEqual(pkg.activationEvents, []);
+  assert.equal(pkg.engines.vscode, '^1.74.0');
+  assert.deepEqual(c.viewsContainers.activitybar, [
+    { id: 'park', title: '%container.title%', icon: 'media/park.svg' },
+  ]);
+  assert.deepEqual(c.views.park, [{ type: 'webview', id: 'park.pile', name: '%view.name%' }]);
+  assert.deepEqual(c.commands.map((x: { command: string }) => x.command), ['park.add', 'park.focus']);
+  assert.deepEqual(c.keybindings, [{ command: 'park.add', key: 'ctrl+alt+p', mac: 'cmd+alt+p' }]);
+  assert.deepEqual(c.configuration.properties['park.language'].enum, ['auto', 'en', 'es']);
+  assert.equal(c.configuration.properties['park.language'].default, 'auto');
+});
+
+test('every %key% exists in both nls files', () => {
+  const keys = [...JSON.stringify(pkg).matchAll(/"%([^%"]+)%"/g)].map((m) => m[1]);
+  assert.ok(keys.length > 0);
+  for (const file of ['package.nls.json', 'package.nls.es.json']) {
+    const nls = read(file);
+    for (const k of keys) assert.ok(k in nls, `${k} missing in ${file}`);
+  }
+});
+
+test('W1: the ESM core is importable from a TS test', () => {
+  const slug = workspaceSlug(normalizeRoot('C:\Proj\App', true));
+  assert.equal(typeof slug, 'string');
+  assert.ok(slug.length > 0);
+});
+
+test('W1: an extension TS module is importable and escapes text', () => {
+  const html = renderShell('<b>"x"</b>', 'n1');
+  assert.ok(html.includes('nonce-n1'));
+  assert.ok(!html.includes('<b>'));
+});
