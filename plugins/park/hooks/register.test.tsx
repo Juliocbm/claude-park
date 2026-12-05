@@ -4,6 +4,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { MESSAGES, t } from '../src/core/i18n.js'
+import { STALE_MS } from '../src/core/sessions.js'
 import { workspaceSlug } from '../src/core/workspace.js'
 
 // `claude plugin test` 2.1.332 lee `\\` de un literal de este archivo como `\`: las rutas con
@@ -33,7 +34,16 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   } else {
     mock.store(on, store)
   }
-  const files = new Map<string, string>()
+  // Los archivos, con la hora (la del reloj, y un poco más en cada escritura: dos escrituras nunca tienen la
+  // misma) a la que se escribió cada uno, la plante la prueba o el mod
+  const stamps = new Map<string, number>()
+  let written = 0
+  const files = new (class extends Map<string, string> {
+    set (path: string, text: string) {
+      stamps.set(path, clock.now() + ++written / 1e6)
+      return super.set(path, text)
+    }
+  })()
   const logs: string[] = []
   const commands: { name: string; description: string; argumentHint?: string; immediate?: true }[] = []
   const settings: Record<string, unknown> = {}
@@ -55,8 +65,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const writes: { log?: string; after?: 'submit' | 'fill' } = {}
   const toasts: string[] = []
   const statuses: (string | undefined)[] = []
-  // Cuántas veces se leyó la carpeta de registros de la pila
-  const reads = { log: 0 }
+  // Cuántas veces se listó la carpeta de registros de la pila, y cada archivo leído
+  const reads = { log: 0, files: [] as string[] }
   // `$.ui.ask` (un `tool.call` de AskUserQuestion): lo que se preguntó y las respuestas que da el dueño, en orden
   // (un texto es la etiqueta o lo escrito en «Other»; `null`, cerrar el diálogo). `$.ui.copy`: lo copiado.
   const asks: { question: string; options: string[] }[] = []
@@ -154,6 +164,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   })
   on('fs.exists', ($, e) => ({ value: files.has(key(e.path)) || isDir(key(e.path)) }))
   on('fs.read', ($, e) => {
+    reads.files.push(key(e.path))
     const text = files.get(key(e.path))
     return text === undefined ? { deny: `ENOENT: ${e.path}` } : { value: text }
   })
@@ -168,7 +179,15 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     const names = new Set<string>()
     for (const file of files.keys()) if (file.startsWith(prefix)) names.add(file.slice(prefix.length).split('/')[0] ?? '')
     if (names.size === 0) return { deny: `ENOENT: ${e.path}` }
-    return { value: [...names].map(name => ({ name, kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })) }
+    // Como `$.fs.list`: el tamaño (bytes) y la hora de un archivo; 0 para una carpeta
+    return {
+      value: [...names].map(name => {
+        const text = files.get(`${prefix}${name}`)
+        return text === undefined
+          ? { name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false }
+          : { name, kind: 'file' as const, size: new TextEncoder().encode(text).length, mtimeMs: stamps.get(`${prefix}${name}`) ?? 0, isLink: false }
+      })
+    }
   })
 
   const events = () => (files.get(LOG) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
@@ -1070,6 +1089,35 @@ test('la línea de estado se fija solo cuando cambia', { options: { language: 'e
   await park($, 'uno')
   await w.clock.advance(POLL)
   expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 }), t('en', 'statusLine', { count: 1, waiting: 0 })])
+})
+
+test('R29: cada vuelta relee solo el registro que cambió, y no lee el de una sesión que nadie escribe hace STALE_MS', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  const EXT = `${WS}/log/x-ext.jsonl`
+  const logReads = () => w.reads.files.filter(file => file.startsWith(`${WS}/log/`))
+  writeExt(w, [{ type: 'add', id: 'x-ext:0', text: 'uno' }])
+  w.files.set(`${WS}/sessions/s9.json`, JSON.stringify({
+    v: 1, id: 's9', slug: SLUG, root: 'c:/proyectos/demo', name: 'Cerrada', account: 'default', surface: 'vscode', state: 'idle', beat: 1_000
+  }))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(logReads()).toContain(EXT)
+  expect(w.reads.files).toContain(`${WS}/sessions/s9.json`)
+  w.reads.files.length = 0
+  await w.clock.advance(POLL)
+  expect(logReads()).toEqual([])
+  // otro escritor agrega: se relee solo ese archivo
+  writeExt(w, [{ type: 'add', id: 'x-ext:0', text: 'uno' }, { type: 'add', id: 'x-ext:1', text: 'dos' }])
+  await w.clock.advance(POLL)
+  expect(logReads()).toEqual([EXT])
+  await park($, 'list')
+  expect(lastRows(w.logs)).toEqual([row('en', 1, 'uno'), row('en', 2, 'dos')])
+  // pasado STALE_MS sin que nadie escriba el registro de s9, ya no se lee; el de esta sesión, que late, sí
+  await w.clock.advance(STALE_MS)
+  w.reads.files.length = 0
+  await w.clock.advance(POLL)
+  expect(w.reads.files).not.toContain(`${WS}/sessions/s9.json`)
+  expect(w.reads.files).toContain(`${WS}/sessions/s1.json`)
 })
 
 test('al cerrar la sesión deja de mirar la pila', { options: { language: 'en' } }, async ($, on) => {

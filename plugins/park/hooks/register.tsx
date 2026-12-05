@@ -572,7 +572,7 @@ export function itemByNumber (items: Item[], n: number): Item | undefined {
 }
 
 async function snapshot (now: number) {
-  const [events, sessions] = await Promise.all([store.load(), store.loadSessions()])
+  const [events, sessions] = await Promise.all([store.load(), store.loadSessions(now)])
   const byId = new Map<string, SessionRecord>(sessions.map((record: SessionRecord) => [record.id, record]))
   const alive = (id: string) => {
     const record = byId.get(id)
