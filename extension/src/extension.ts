@@ -83,6 +83,8 @@ class Pile implements vscode.Disposable {
   private focusPending = false;
   private focusExpiry: NodeJS.Timeout | undefined;
   private pageReady = false;
+  /** The delivery option last read from Claude Code's settings (null: unknown). */
+  private delivery: 'box' | 'send' | null = null;
   private readonly log = vscode.window.createOutputChannel('Park');
 
   constructor() {
@@ -119,6 +121,17 @@ class Pile implements vscode.Disposable {
     view.onDidDispose(() => {
       if (this.view === view) this.detach();
     });
+    // Hidden: no poll and no settings read; the watcher stays (it keeps the badge current). Shown: one refresh, then
+    // the poll again.
+    view.onDidChangeVisibility(() => {
+      if (this.view !== view) return;
+      if (view.visible) {
+        void this.start();
+      } else {
+        clearInterval(this.poll);
+        this.poll = undefined;
+      }
+    });
     void this.start();
   }
 
@@ -135,7 +148,7 @@ class Pile implements vscode.Disposable {
     await this.refresh(true);
     if (gen !== this.gen) return;
     await this.watchFolder(gen);
-    if (gen !== this.gen) return;
+    if (gen !== this.gen || this.view?.visible !== true) return; // hidden: becoming visible starts again
     clearInterval(this.poll);
     this.poll = setInterval(() => {
       if (gen !== this.gen) return;
@@ -206,7 +219,9 @@ class Pile implements vscode.Disposable {
   private async refreshOnce(force: boolean): Promise<void> {
     const lang = currentLang();
     const now = Date.now();
-    const delivery = await readDelivery();
+    // Claude Code's settings file is read only while the view shows its footer; hidden, the last value stays.
+    if (this.view?.visible === true) this.delivery = await readDelivery();
+    const delivery = this.delivery;
     const blank = () => buildModel({ items: [], sent: [], sessions: [], now, root: '', lang, delivery });
     if (this.store === null) {
       this.model = blank();
