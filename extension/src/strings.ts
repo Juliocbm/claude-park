@@ -6,7 +6,7 @@ type Lang = 'en' | 'es';
 const KEYS = [
   'ext.title', 'ext.placeholder', 'ext.add', 'ext.empty', 'ext.run', 'ext.edit', 'ext.remove', 'ext.now',
   'ext.cancel', 'ext.repark', 'ext.save', 'ext.discard', 'ext.sent', 'ext.delivery.box', 'ext.delivery.send',
-  'ext.confirmRemove',
+  'ext.confirmRemove', 'ext.nowHint',
 ] as const;
 
 /** Templates keep their {param} placeholders (t leaves unknown params intact); the page fills them. */

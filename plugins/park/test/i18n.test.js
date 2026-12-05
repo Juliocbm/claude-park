@@ -55,6 +55,7 @@ const TABLE = {
   'ext.edit': [],
   'ext.remove': [],
   'ext.now': [],
+  'ext.nowHint': [],
   'ext.cancel': [],
   'ext.repark': [],
   'ext.save': [],

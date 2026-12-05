@@ -55,7 +55,10 @@ ${escapeHtml(ui.editing[row.id])}</textarea>
   if (row.canEdit) buttons += button('edit', row.id, t('ext.edit'), '✎');
   buttons += button('remove', row.id, t('ext.remove'), '✕');
   let extra = '';
-  if (row.canNow) extra += `<button class="secondary" data-action="now" data-id="${id}">${escapeHtml(t('ext.now'))}</button>`;
+  if (row.canNow) {
+    const hint = escapeHtml(t('ext.nowHint'));
+    extra += `<button class="secondary" data-action="now" data-id="${id}" title="${hint}">${escapeHtml(t('ext.now'))}</button>`;
+  }
   if (row.canCancel) extra += `<button class="secondary" data-action="cancel" data-id="${id}">${escapeHtml(t('ext.cancel'))}</button>`;
   const confirm =
     ui.confirming === row.id

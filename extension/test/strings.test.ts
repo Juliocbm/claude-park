@@ -11,3 +11,14 @@ test('buildStrings keeps {param} placeholders for the page to fill, in both lang
   }
   assert.equal(buildStrings('es')['ext.add'], 'Apartar');
 });
+
+test('E7: the stop-waiting button is named as in the spec and the READMEs, with a tooltip that explains it', () => {
+  assert.equal(buildStrings('en')['ext.now'], 'Run now');
+  assert.equal(buildStrings('es')['ext.now'], 'Lanzar ya');
+  for (const lang of ['en', 'es'] as const) {
+    const hint = buildStrings(lang)['ext.nowHint'];
+    assert.ok(hint !== undefined && hint !== 'ext.nowHint', lang);
+  }
+  assert.match(buildStrings('en')['ext.nowHint'], /background/);
+  assert.match(buildStrings('es')['ext.nowHint'], /segundo plano/);
+});

@@ -110,3 +110,11 @@ test('E6: a failed save reopens the inline edit with what the owner wrote, unles
   reopenEdit(typing, 'a', 'what I wrote');
   assert.deepEqual(typing.editing, { a: 'typing now' });
 });
+
+test('E7: the now button reads its name and carries the explanation as its tooltip', () => {
+  const out = render(model([row({ status: 'waiting', canNow: true })]), t);
+  const button = /<button[^>]*data-action="now"[^>]*>([^<]*)<\/button>/.exec(out);
+  assert.ok(button, out);
+  assert.equal(button[1], 'Run now');
+  assert.ok(button[0].includes(`title="${escapeHtml(t('ext.nowHint'))}"`), button[0]);
+});
