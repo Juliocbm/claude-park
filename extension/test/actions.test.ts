@@ -32,6 +32,7 @@ test('move to the end and before another item', () => {
   assert.deepEqual(toEvent({ type: 'move', id: 'a', before: null }, m), { type: 'move', id: 'a', data: { before: null } });
   assert.deepEqual(toEvent({ type: 'move', id: 'b', before: 'a' }, m), { type: 'move', id: 'b', data: { before: 'a' } });
   assert.equal(toEvent({ type: 'move', id: 'b', before: 'zzz' }, m), null);
+  assert.equal(toEvent({ type: 'move', id: 'b', before: 'b' }, m), null);
 });
 test('unknown ids, unknown types and run give null', () => {
   assert.equal(toEvent({ type: 'remove', id: 'nope' }, m), null);

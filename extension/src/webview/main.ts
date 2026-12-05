@@ -200,7 +200,14 @@ root.addEventListener('drop', (e) => {
 });
 
 window.addEventListener('message', (e: MessageEvent) => {
-  const msg = e.data as { type?: string; model?: Model; strings?: Record<string, string> };
+  const msg = e.data as { type?: string; model?: Model; strings?: Record<string, string>; text?: string };
+  if (msg?.type === 'restoreDraft' && typeof msg.text === 'string') {
+    // The host could not save an add: give the text back, ahead of anything typed since.
+    composer.value = composer.value === '' ? msg.text : `${msg.text}
+${composer.value}`;
+    persist();
+    return;
+  }
   if (msg?.type !== 'model' || !msg.model) return;
   model = msg.model;
   if (msg.strings) strings = msg.strings;

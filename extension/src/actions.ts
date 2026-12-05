@@ -33,6 +33,7 @@ export function toEvent(message: PageMessage, model: Model): CoreEvent | null {
     case 'move': {
       if (!known(message.id)) return null;
       const { before } = message;
+      if (before === message.id) return null;
       if (before !== null && !(typeof before === 'string' && model.rows.some((r) => r.id === before))) return null;
       return { type: 'move', id: message.id, data: { before } };
     }

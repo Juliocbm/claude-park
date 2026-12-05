@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
 import { reduce, type Event } from '../../plugins/park/src/core/events.js';
@@ -45,6 +45,9 @@ class Pile implements vscode.Disposable {
   private again = false;
   private forceAgain = false;
   private warned = false;
+  private gen = 0;
+  private key = '';
+  private readonly log = vscode.window.createOutputChannel('Park');
 
   constructor() {
     this.configure();
@@ -52,8 +55,12 @@ class Pile implements vscode.Disposable {
 
   /** (Re)builds the store for the first workspace folder; no folder means no store. */
   configure(): void {
-    this.closeWatchers();
     const place = placeFor(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, homedir(), process.platform);
+    const key = place === null ? '' : `${place.base}|${place.slug}`;
+    if (this.store !== null && key === this.key) return; // same data folder: keep the store and its writer state
+    this.gen++;
+    this.closeWatchers();
+    this.key = key;
     if (place === null) {
       this.store = null;
       this.dir = null;
@@ -76,41 +83,51 @@ class Pile implements vscode.Disposable {
   }
 
   private detach(): void {
+    this.gen++;
     this.view = null;
     this.stopTimers();
     this.closeWatchers();
   }
 
   private async start(): Promise<void> {
+    const gen = ++this.gen;
     this.stopTimers();
     await this.refresh(true);
-    if (this.view === null) return;
-    await this.watchFolder();
-    if (this.view === null) return;
+    if (gen !== this.gen) return;
+    await this.watchFolder(gen);
+    if (gen !== this.gen) return;
+    clearInterval(this.poll);
     this.poll = setInterval(() => {
-      if (this.watchers.length === 0) void this.watchFolder();
+      if (gen !== this.gen) return;
+      if (this.watchers.length === 0) void this.watchFolder(gen);
       void this.refresh(false);
     }, POLL_MS);
   }
 
-  /** Watches the data folder, creating it lazily; recursive where the platform supports it. */
-  private async watchFolder(): Promise<void> {
+  /** Watches the data folder only if it exists (the store's own writes create it); the poll retries. */
+  private async watchFolder(gen: number): Promise<void> {
     const dir = this.dir;
     if (dir === null || this.watchers.length > 0) return;
     try {
-      await mkdir(dir, { recursive: true });
+      await stat(dir);
+      if (gen !== this.gen || this.watchers.length > 0) return;
       const onChange = () => this.schedule();
+      const added: FSWatcher[] = [];
       try {
-        this.watchers.push(watch(dir, { recursive: true }, onChange));
+        added.push(watch(dir, { recursive: true }, onChange));
       } catch {
         for (const sub of ['log', 'sessions']) {
-          await mkdir(`${dir}/${sub}`, { recursive: true });
-          this.watchers.push(watch(`${dir}/${sub}`, onChange));
+          try {
+            added.push(watch(`${dir}/${sub}`, onChange));
+          } catch {
+            // missing for now: the poll covers it
+          }
         }
       }
-      for (const w of this.watchers) w.on('error', () => this.closeWatchers()); // the poll re-attaches
+      for (const w of added) w.on('error', () => this.closeWatchers()); // the poll re-attaches
+      this.watchers = added;
     } catch {
-      this.closeWatchers(); // the 2 s poll keeps the view fresh and retries
+      // folder not there yet
     }
   }
 
@@ -177,7 +194,8 @@ class Pile implements vscode.Disposable {
       });
       this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery: null });
       this.warned = false;
-    } catch {
+    } catch (err) {
+      this.log.appendLine(`read error: ${String(err)}`);
       if (!this.warned) {
         this.warned = true;
         void vscode.window.showWarningMessage(t(lang, 'ext.readError'));
@@ -202,6 +220,11 @@ class Pile implements vscode.Disposable {
     void view.webview.postMessage({ type: 'model', model, strings });
   }
 
+  /** Hands an unsaved add back to the page so the owner does not lose it. */
+  private restoreDraft(text: string): void {
+    void this.view?.webview.postMessage({ type: 'restoreDraft', text });
+  }
+
   /** Handles a page message. `ready` is answered with the current model; edits go to the store, then refresh. */
   async onMessage(msg: PageMessage): Promise<void> {
     if (msg?.type === 'ready') {
@@ -209,14 +232,26 @@ class Pile implements vscode.Disposable {
       return;
     }
     if (msg?.type === 'run') return; // Task 6
+    const lang = currentLang();
     const store = this.store;
-    if (store === null || this.model === null) return;
-    const event = toEvent(msg, this.model);
+    if (store === null) {
+      if (msg?.type === 'add' && typeof msg.text === 'string' && msg.text.trim() !== '') {
+        this.restoreDraft(msg.text);
+        void vscode.window.showWarningMessage(t(lang, 'ext.noFolder'));
+      }
+      return;
+    }
+    if (this.model === null && msg?.type !== 'add') await this.refresh(false);
+    if (this.model === null && msg?.type !== 'add') return;
+    // An add needs no model: it is valid on its own and must not be dropped while a refresh is running.
+    const event = toEvent(msg, this.model ?? buildModel({ items: [], sent: [], sessions: [], now: Date.now(), root: '', lang, delivery: null }));
     if (event === null) return;
     try {
       await store.append(event.type, event.id, event.data, Date.now());
-    } catch {
-      void vscode.window.showWarningMessage(t(currentLang(), 'ext.writeError'));
+    } catch (err) {
+      this.log.appendLine(`write error: ${String(err)}`);
+      void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+      if (event.type === 'add') this.restoreDraft(String(event.data.text));
       return;
     }
     await this.refresh(false);
@@ -224,6 +259,7 @@ class Pile implements vscode.Disposable {
 
   dispose(): void {
     this.detach();
+    this.log.dispose();
   }
 }
 
