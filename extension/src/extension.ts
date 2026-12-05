@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, watch, type FSWatcher } from 'node:fs';
+import { statSync, watch, type FSWatcher } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { isAbsolute } from 'node:path';
 import * as vscode from 'vscode';
 import { reduce, type Event, type Item } from '../../plugins/park/src/core/events.js';
 import { resolveLanguage, t } from '../../plugins/park/src/core/i18n.js';
@@ -12,7 +13,7 @@ import {
   destinationsFor,
   findClaudeExecutable,
   terminalSpec,
-  vscodeOpenUri,
+  openQuery,
   type Destination,
   type WorkspaceSession,
 } from './destinations.ts';
@@ -24,6 +25,14 @@ import { buildModel, type Model, type SessionInfo } from './viewModel.ts';
 
 type Lang = 'en' | 'es';
 type Store = ReturnType<typeof createStore>;
+
+function isFile(p: string): boolean {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
 
 const DEBOUNCE_MS = 200;
 const POLL_MS = 2000;
@@ -281,7 +290,7 @@ class Pile implements vscode.Disposable {
   private claudePath(): string | null {
     const env = process.env;
     const pathEnv = env.PATH ?? env.Path ?? env.path ?? '';
-    return findClaudeExecutable(pathEnv, process.platform, (p) => existsSync(p));
+    return findClaudeExecutable(pathEnv, process.platform, (p) => isAbsolute(p) && isFile(p));
   }
 
   /** ▶: pick a destination, then deliver (session: a `run` event) or open a new/closed session and record the exit. */
@@ -304,30 +313,40 @@ class Pile implements vscode.Disposable {
     const pick = await vscode.window.showQuickPick(picks, { placeHolder: t(lang, 'ext.run') });
     if (!pick) return; // cancelled: nothing is written
     const d: Destination = pick.dest;
-    try {
-      if (d.kind === 'session') {
+    // The pile may have changed while the QuickPick was open: re-check the item and use its CURRENT text.
+    await this.refresh(false);
+    const current = this.items.find((i) => i.id === id);
+    if (!current || (current.status !== 'pending' && current.status !== 'waiting')) {
+      void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+      return;
+    }
+    const text = current.text;
+    if (d.kind === 'session') {
+      await this.write(lang, async () => {
         await store.append('run', id, { target: d.id }, Date.now());
-        await this.refresh(false);
-        return;
-      }
-      let target: string;
+      });
+      await this.refresh(false);
+      return;
+    }
+    let target: string;
+    try {
       if (d.kind === 'newVscode') {
         target = 'new-vscode';
-        await this.openLink(vscodeOpenUri(vscode.env.uriScheme, item.text));
+        await this.openLink(openQuery(text));
       } else if (claudePath !== null) {
         target = d.kind === 'resume' ? d.id : 'new-terminal';
-        const spec = terminalSpec(d.kind === 'resume' ? 'resume' : 'new', item.text, {
+        const spec = terminalSpec(d.kind === 'resume' ? 'resume' : 'new', text, {
           id: d.kind === 'resume' ? d.id : undefined,
           account: d.kind === 'resume' ? d.account : undefined,
           home: homedir(),
-          root: place.root,
+          root: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? place.root, // the real path, not the normalized one
           claudePath,
         });
         vscode.window.createTerminal(spec).show();
       } else if (d.kind === 'resume') {
         // Best effort, unverified live: the Claude Code link with session=<id>&prompt=...
         target = d.id;
-        await this.openLink(vscodeOpenUri(vscode.env.uriScheme, item.text, d.id));
+        await this.openLink(openQuery(text, d.id));
         if (!this.warnedNoClaude) {
           this.warnedNoClaude = true;
           void vscode.window.showWarningMessage(t(lang, 'ext.noNativeClaude'));
@@ -335,18 +354,34 @@ class Pile implements vscode.Disposable {
       } else {
         return;
       }
-      // `sent` only applies from waiting/in-box, so the item first goes to `waiting` on the synthetic target.
-      await store.append('run', id, { target }, Date.now());
-      await store.append('sent', id, { session: target, text: item.text }, Date.now());
     } catch (err) {
-      this.log.appendLine(`run error: ${String(err)}`);
-      void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+      this.log.appendLine(`open error: ${String(err)}`);
+      void vscode.window.showWarningMessage(t(lang, 'ext.openError'));
+      return; // nothing written: the item stays in the pile
     }
+    // `sent` only applies from waiting/in-box, so the item first goes to `waiting` on the synthetic target.
+    // One timestamp for the pair.
+    const at = Date.now();
+    await this.write(lang, async () => {
+      await store.append('run', id, { target }, at);
+      await store.append('sent', id, { session: target, text }, at);
+    });
     await this.refresh(false);
   }
 
-  private async openLink(uri: string): Promise<void> {
-    const ok = await vscode.env.openExternal(vscode.Uri.parse(uri));
+  private async write(lang: Lang, fn: () => Promise<void>): Promise<void> {
+    try {
+      await fn();
+    } catch (err) {
+      this.log.appendLine(`write error: ${String(err)}`);
+      void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+    }
+  }
+
+  /** The Claude Code `/open` link. Built with Uri.from: Uri.parse would percent-decode the encoded query. */
+  private async openLink(query: string): Promise<void> {
+    const uri = vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'anthropic.claude-code', path: '/open', query });
+    const ok = await vscode.env.openExternal(uri);
     if (!ok) throw new Error('openExternal declined');
   }
 

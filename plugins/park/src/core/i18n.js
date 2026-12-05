@@ -93,6 +93,7 @@ export const MESSAGES = {
     'ext.badge': '{count} parked',
     'ext.readError': 'Park could not read the pile. Showing the last data.',
     'ext.writeError': 'Park could not save the change.',
+    'ext.openError': 'Park could not open the session. The item stays in the pile.',
   },
   es: {
     'cmd.description': 'Aparta una idea para después, sin interrumpir la sesión',
@@ -181,6 +182,7 @@ export const MESSAGES = {
     'ext.badge': '{count} apartados',
     'ext.readError': 'Park no pudo leer la pila. Se muestran los últimos datos.',
     'ext.writeError': 'Park no pudo guardar el cambio.',
+    'ext.openError': 'Park no pudo abrir la sesión. El elemento sigue en la pila.',
   },
 }
 

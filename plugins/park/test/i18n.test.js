@@ -79,6 +79,7 @@ const TABLE = {
   'ext.badge': ['count'],
   'ext.readError': [],
   'ext.writeError': [],
+  'ext.openError': [],
 }
 
 const params = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()

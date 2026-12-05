@@ -51,14 +51,12 @@ export function destinationsFor(
         label: t(lang, 'ext.dest.related', { session: live.name || related.name || live.id.slice(0, 8) }),
         detail: detailOf(lang, live.state, live.account ?? 'default'),
       });
-    } else {
-      const name = live?.name || related.name || related.session.slice(0, 8);
-      out.push({
-        kind: 'resume',
-        id: related.session,
-        account: live?.account ?? related.account ?? 'default',
-        label: t(lang, 'ext.dest.closed', { session: name }),
-      });
+    } else if (isSessionId(related.session)) {
+      const account = live?.account ?? related.account ?? 'default';
+      if (isAccountName(account)) {
+        const name = live?.name || related.name || related.session.slice(0, 8);
+        out.push({ kind: 'resume', id: related.session, account, label: t(lang, 'ext.dest.closed', { session: name }) });
+      }
     }
   }
   const others = sessions
@@ -78,12 +76,23 @@ export function destinationsFor(
 }
 
 /**
- * The Claude Code extension's URI handler: opens a new session with the text in its box. With `sessionId` it adds
- * `session=` to resume one (unverified live: best-effort fallback only).
+ * The query of the Claude Code extension's `/open` URI handler (it reads it with URLSearchParams). The host builds the
+ * URI with `Uri.from({ ..., query })`, never `Uri.parse` (which would percent-decode `&`, `+` and `%XX` in the text).
+ * With `sessionId` it adds `session=` (unverified live: best-effort fallback only).
  */
-export function vscodeOpenUri(scheme: string, text: string, sessionId?: string): string {
+export function openQuery(text: string, sessionId?: string): string {
   const session = sessionId === undefined ? '' : `session=${encodeURIComponent(sessionId)}&`;
-  return `${scheme}://anthropic.claude-code/open?${session}prompt=${encodeURIComponent(text)}`;
+  return `${session}prompt=${encodeURIComponent(text)}`;
+}
+
+/** Claude session ids are UUIDs: anything else is never offered for resume nor put on a command line. */
+export function isSessionId(id: unknown): id is string {
+  return typeof id === 'string' && /^[0-9a-f-]{8,64}$/i.test(id);
+}
+
+/** An account is a folder name under home: no separators, not `.`/`..`. */
+export function isAccountName(account: unknown): account is string {
+  return typeof account === 'string' && account !== '' && account !== '.' && account !== '..' && !/[\\/]/.test(account);
 }
 
 /** First NATIVE claude executable on PATH (`claude.exe` on Windows, `claude` elsewhere); never .cmd/.bat/.ps1. */
@@ -116,18 +125,24 @@ export interface TerminalSpec {
   shellPath: string;
   shellArgs: string[];
   cwd: string;
-  env?: Record<string, string>;
+  env?: Record<string, string | null>;
 }
 
-/** The terminal for a new or resumed session. The text is one `shellArgs` element: no shell ever sees it. */
+/**
+ * The terminal for a new or resumed session. `root` is the real workspace folder path (the terminal's cwd). The text is
+ * one `shellArgs` element after `--` (so a text starting with `-` is never an option): no shell ever sees it. The
+ * default account deletes an inherited CLAUDE_CONFIG_DIR (`null`), so resume never lands in another account.
+ */
 export function terminalSpec(kind: 'new' | 'resume', text: string, opts: TerminalOpts): TerminalSpec {
   const spec: TerminalSpec = {
     name: 'Claude Code',
     shellPath: opts.claudePath,
-    shellArgs: kind === 'resume' ? ['-r', String(opts.id), text] : [text],
+    shellArgs: kind === 'resume' ? ['-r', String(opts.id), '--', text] : ['--', text],
     cwd: opts.root,
   };
-  if (opts.account && opts.account !== 'default') {
+  if (!opts.account || opts.account === 'default') {
+    spec.env = { CLAUDE_CONFIG_DIR: null };
+  } else {
     spec.env = { CLAUDE_CONFIG_DIR: `${opts.home.replace(/\\/g, '/').replace(/(.)\/+$/, '$1')}/${opts.account}` };
   }
   return spec;
