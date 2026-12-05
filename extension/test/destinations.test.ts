@@ -100,8 +100,18 @@ test('W6: openQuery round-trips through URLSearchParams', () => {
 
 test('ids and accounts are validated', () => {
   assert.ok(isSessionId(UUID));
+  assert.ok(isSessionId(UUID.toUpperCase()));
   for (const bad of ['', 'abc', 'x'.repeat(10), '../../etc/passwd', 5, null, undefined, `${UUID} --x`]) {
     assert.equal(isSessionId(bad), false);
+  }
+  // E1: only a canonical UUID (8-4-4-4-12 hex): never an option-looking or dash-only value on a command line
+  const hex32 = UUID.replace(/-/g, '');
+  const bads = [
+    '--------', '-'.repeat(36), `-${UUID.slice(1)}`, '--resume', 'deadbeef', hex32, `${UUID}a`, `a${UUID}`, `${UUID}\n`,
+    UUID.replace(/-/g, '_'), `${hex32.slice(0, 8)}-${hex32.slice(8)}`, UUID.replace('-', ''),
+  ];
+  for (const bad of bads) {
+    assert.equal(isSessionId(bad), false, JSON.stringify(bad));
   }
   assert.ok(isAccountName('.claude-cuenta3'));
   for (const bad of ['', '.', '..', 'a/b', 'a\\b', '../x', 7, null]) assert.equal(isAccountName(bad), false);

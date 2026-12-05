@@ -85,9 +85,11 @@ export function openQuery(text: string, sessionId?: string): string {
   return `${session}prompt=${encodeURIComponent(text)}`;
 }
 
-/** Claude session ids are UUIDs: anything else is never offered for resume nor put on a command line. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Claude session ids are canonical UUIDs: anything else is never offered for resume nor put on a command line. */
 export function isSessionId(id: unknown): id is string {
-  return typeof id === 'string' && /^[0-9a-f-]{8,64}$/i.test(id);
+  return typeof id === 'string' && UUID.test(id);
 }
 
 /** An account is a folder name under home: no separators, not `.`/`..`. */
