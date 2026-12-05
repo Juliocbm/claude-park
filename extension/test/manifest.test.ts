@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { workspaceSlug, normalizeRoot } from '../../plugins/park/src/core/workspace.js';
-import { renderShell } from '../src/html.ts';
+import { renderPage, csp } from '../src/html.ts';
 
 const read = (f: string) => JSON.parse(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'));
 const pkg = read('package.json');
@@ -39,7 +39,8 @@ test('W1: the ESM core is importable from a TS test', () => {
 });
 
 test('W1: an extension TS module is importable and escapes text', () => {
-  const html = renderShell('<b>"x"</b>', 'n1');
+  const html = renderPage({ title: '<b>"x"</b>', nonce: 'n1', cspSource: 'vsc-src', scriptUri: 's.js', styleUri: 'v.css' });
   assert.ok(html.includes('nonce-n1'));
   assert.ok(!html.includes('<b>'));
+  assert.equal(csp('vsc-src', 'n1'), "default-src 'none'; img-src vsc-src; style-src vsc-src; script-src 'nonce-n1';");
 });

@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { t as coreT } from '../../plugins/park/src/core/i18n.js';
+import { render, escapeHtml } from '../src/render.ts';
+import type { Model, Row } from '../src/viewModel.ts';
+
+const t = (key: string, params?: Record<string, string | number>) => coreT('en', key, params);
+
+function row(over: Partial<Row> = {}): Row {
+  return {
+    n: 1, id: 'a', text: 'one', firstLine: 'one', status: 'pending', statusLabel: '', sessionLabel: '',
+    canRun: true, canNow: false, canCancel: false, canEdit: true, ...over,
+  };
+}
+function model(rows: Row[], over: Partial<Model> = {}): Model {
+  return { title: 'Park', rows, sent: [], count: rows.length, delivery: null, empty: rows.length === 0, ...over };
+}
+
+test('escapeHtml replaces the five special characters', () => {
+  assert.equal(escapeHtml(`&<>"'`), '&amp;&lt;&gt;&quot;&#39;');
+});
+
+test('hostile item text is escaped, in the row and in the edit textarea', () => {
+  const evil1 = '<img src=x onerror=alert(1)>';
+  const evil2 = '</textarea><script>x</script>';
+  const rows = [row({ id: 'a', text: evil1, firstLine: evil1 }), row({ n: 2, id: 'b', text: evil2, firstLine: evil2 })];
+  const out = render(model(rows), t, { editing: { b: evil2 } });
+  assert.ok(out.includes('&lt;img'));
+  assert.ok(out.includes('&lt;/textarea&gt;'));
+  assert.ok(!out.includes('<img'));
+  assert.ok(!out.includes('<script'));
+  assert.equal(out.split('</textarea>').length - 1, 1, 'only the template closes the textarea');
+});
+
+test('hostile ids, session labels and sent lines are escaped', () => {
+  const evil = '"><script>y</script>';
+  const out = render(
+    model([row({ id: evil, sessionLabel: evil, statusLabel: evil })], {
+      sent: [{ id: evil, firstLine: evil, sentAt: 1, canRepark: true }],
+    }),
+    t,
+    { sentOpen: true },
+  );
+  assert.ok(!out.includes('<script'));
+  assert.ok(!out.includes('"><script'));
+  assert.ok(out.includes('&quot;&gt;&lt;script'));
+});
+
+test('a multi-line text shows only firstLine in the row and the full text in the editor', () => {
+  const r = row({ text: 'first\nsecond <b>', firstLine: 'first' });
+  const shown = render(model([r]), t);
+  assert.ok(shown.includes('first'));
+  assert.ok(!shown.includes('second'));
+  const edit = render(model([r]), t, { editing: { a: r.text } });
+  assert.ok(edit.includes('first\nsecond &lt;b&gt;'));
+  assert.ok(edit.includes('Save') && edit.includes('Discard'));
+});
+
+test('empty model shows ext.empty', () => {
+  assert.ok(render(model([]), t).includes(escapeHtml(t('ext.empty'))));
+});
+
+test('actions follow the can* flags', () => {
+  const pending = render(model([row()]), t);
+  assert.ok(!pending.includes('data-action="now"'));
+  assert.ok(!pending.includes('data-action="cancel"'));
+  assert.ok(pending.includes('data-action="run"'));
+  const waiting = render(model([row({ status: 'waiting', canNow: true, canCancel: true })]), t);
+  assert.ok(waiting.includes('data-action="now"'));
+  assert.ok(waiting.includes('data-action="cancel"'));
+  const noRun = render(model([row({ canRun: false, canEdit: false })]), t);
+  assert.ok(!noRun.includes('data-action="run"'));
+  assert.ok(!noRun.includes('data-action="edit"'));
+});
+
+test('confirmation, sent section and delivery footer', () => {
+  const m = model([row()], { delivery: 'box', sent: [{ id: 's', firstLine: 'old', sentAt: 1, canRepark: true }] });
+  const out = render(m, t, { confirming: 'a', sentOpen: true });
+  assert.ok(out.includes('Remove item #1?'));
+  assert.ok(out.includes('Sent (1)') && out.includes('data-action="repark"'));
+  assert.ok(out.includes(escapeHtml(t('ext.delivery.box'))));
+  const closed = render(m, t);
+  assert.ok(!closed.includes('data-action="repark"'));
+  assert.ok(!render(model([row()]), t).includes('class="delivery"'));
+});
