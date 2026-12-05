@@ -2,7 +2,7 @@
   "name": "park",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "juliocbm",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/Juliocbm/claude-park.git", "directory": "extension" },

@@ -1,6 +1,6 @@
 {
   "name": "park",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Park ideas with /park while Claude works, without interrupting it or spending quota, and send them to the session you choose when it is free.",
   "author": {
     "name": "Juliocbm",

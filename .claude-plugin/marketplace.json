@@ -12,7 +12,7 @@
       "name": "park",
       "source": "./plugins/park",
       "description": "Park ideas with /park while Claude works, and send them to the session you choose when it is free.",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "category": "productivity"
     }
   ]
