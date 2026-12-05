@@ -80,6 +80,8 @@ const TABLE = {
   'ext.readError': [],
   'ext.writeError': [],
   'ext.openError': [],
+  'ext.handoffPending': [],
+  'ext.handoffStarted': [],
 }
 
 const params = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()

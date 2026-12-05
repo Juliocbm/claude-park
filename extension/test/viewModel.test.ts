@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { reduce } from '../../plugins/park/src/core/events.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { t } from '../../plugins/park/src/core/i18n.js';
-import { buildModel } from '../src/viewModel.ts';
+import { buildModel, HANDOFF_LABEL_MS, pendingHandoffs } from '../src/viewModel.ts';
 import type { SessionInfo } from '../src/viewModel.ts';
 
 const NOW = 1_000_000;
@@ -12,7 +12,7 @@ function session(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
   return { id, name: id, account: 'default', state: 'idle', beat: NOW, ...over };
 }
 
-function ev(type: string, id: string, n: number, extra: Record<string, unknown> = {}) {
+function ev(type: string, id: string, n: number, extra: Record<string, unknown> = {}): any {
   return { v: 1, w: 'x-aaaa', n, at: n, type, id, ...extra };
 }
 
@@ -105,4 +105,51 @@ test('no items is empty', () => {
   assert.equal(m.empty, true);
   assert.equal(m.count, 0);
   assert.deepEqual(m.rows, []);
+});
+
+// E4: the window hands an item to a terminal it opened with run { target: 'handoff:<token>' } (W10). No session is
+// that target, so the core derives the item pending and clears its target: the label comes from the raw events.
+const handed = (at: number, token = 'tok') => [
+  ev('add', 'a', 1, { text: 'x', related: { session: 'r1', name: 'rel', account: 'default' } }),
+  ev('run', 'a', 2, { target: `handoff:${token}`, at }),
+];
+
+test('E4: an item handed to a terminal shows «opening session…» (en/es) until its session claims it', () => {
+  const events = handed(NOW - 1000);
+  for (const lang of ['en', 'es'] as const) {
+    const r = model(events, [], { lang, handoffs: pendingHandoffs(events) }).rows[0];
+    assert.equal(r.status, 'pending');
+    assert.equal(r.statusLabel, t(lang, 'ext.handoffPending'));
+    assert.equal(r.sessionLabel, `rel · ${t(lang, 'ext.state.closed')}`);
+    assert.equal(r.canRun, true);
+  }
+  // the terminal's park plugin writes a run toward its own session
+  const claimed = [...events, ev('run', 'a', 3, { target: 's1', at: NOW - 500 })];
+  assert.equal(pendingHandoffs(claimed).size, 0);
+  const r = model(claimed, [session('s1', { name: 'term' })], { handoffs: pendingHandoffs(claimed) }).rows[0];
+  assert.equal(r.status, 'waiting');
+  assert.equal(r.statusLabel, t('en', 'ext.waiting', { session: 'term' }));
+});
+
+test('E4: past HANDOFF_LABEL_MS the row is plainly pending (a session without the plugin never claims it)', () => {
+  const late = handed(NOW - HANDOFF_LABEL_MS);
+  assert.equal(model(late, [], { handoffs: pendingHandoffs(late) }).rows[0].statusLabel, '');
+  const recent = handed(NOW - HANDOFF_LABEL_MS + 1);
+  assert.equal(model(recent, [], { handoffs: pendingHandoffs(recent) }).rows[0].statusLabel, t('en', 'ext.handoffPending'));
+  // without the raw data a pending row stays plain
+  assert.equal(model(recent, []).rows[0].statusLabel, '');
+});
+
+test('E4: pendingHandoffs keeps only unclaimed handoffs, with the time of the latest one', () => {
+  const base = handed(100, 'old');
+  // ▶ again toward a new terminal: a new token, later
+  const again = [...base, ev('run', 'a', 3, { target: 'handoff:new', at: 900 })];
+  assert.deepEqual([...pendingHandoffs(again)], [['a', 900]]);
+  // cancelled, or re-run toward a session: not a handoff any more
+  assert.equal(pendingHandoffs([...base, ev('cancel', 'a', 3, { at: 200 })]).size, 0);
+  assert.equal(pendingHandoffs([...base, ev('run', 'a', 3, { target: 's9', at: 200 })]).size, 0);
+  // a plain waiting item, and an item that went to a new VS Code session (run + sent)
+  assert.equal(pendingHandoffs([ev('add', 'b', 1, { text: 'y' }), ev('run', 'b', 2, { target: 's9' })]).size, 0);
+  const vscodeNew = [ev('add', 'c', 1, { text: 'z' }), ev('run', 'c', 2, { target: 'new-vscode' }), ev('sent', 'c', 3, { session: 'new-vscode', text: 'z' })];
+  assert.equal(pendingHandoffs(vscodeNew).size, 0);
 });

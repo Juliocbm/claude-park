@@ -26,7 +26,7 @@ import { renderPage } from './html.ts';
 import { newWriter, placeFor, type Place } from './place.ts';
 import { deliveryFrom, languageFrom } from './settings.ts';
 import { buildStrings } from './strings.ts';
-import { buildModel, type Model, type SessionInfo } from './viewModel.ts';
+import { buildModel, pendingHandoffs, type Model, type SessionInfo } from './viewModel.ts';
 
 type Lang = 'en' | 'es';
 type Store = ReturnType<typeof createStore>;
@@ -223,7 +223,7 @@ class Pile implements vscode.Disposable {
       });
       this.items = items;
       this.sessions = sessions as WorkspaceSession[];
-      this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery });
+      this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery, handoffs: pendingHandoffs(events) });
       this.warned = false;
     } catch (err) {
       this.log.appendLine(`read error: ${String(err)}`);
@@ -396,19 +396,24 @@ class Pile implements vscode.Disposable {
     // the pair. Without the plugin in the terminal session nobody claims the handoff target, so the item shows
     // pending again: nothing is lost.
     const at = Date.now();
-    await this.write(lang, async () => {
+    const written = await this.write(lang, async () => {
       await store.append('run', id, { target }, at);
       if (carried) await store.append('sent', id, { session: target, text }, at);
     });
+    // The terminal opens empty and the item only moves once its session starts: say where it is going (E4).
+    if (written && !carried) void vscode.window.showInformationMessage(t(lang, 'ext.handoffStarted'));
     await this.refresh(false);
   }
 
-  private async write(lang: Lang, fn: () => Promise<void>): Promise<void> {
+  /** Runs a store write; on failure logs it, warns once per failure and returns false. */
+  private async write(lang: Lang, fn: () => Promise<void>): Promise<boolean> {
     try {
       await fn();
+      return true;
     } catch (err) {
       this.log.appendLine(`write error: ${String(err)}`);
       void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+      return false;
     }
   }
 

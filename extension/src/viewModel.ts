@@ -1,4 +1,4 @@
-import type { Item } from '../../plugins/park/src/core/events.js';
+import { isEvent, reduce, type Event, type Item } from '../../plugins/park/src/core/events.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { t } from '../../plugins/park/src/core/i18n.js';
 
@@ -51,9 +51,37 @@ export interface ModelInput {
   root: string;
   lang: Lang;
   delivery: 'box' | 'send' | null;
+  /** Items handed to a terminal the window opened and not claimed yet: id -> when (`pendingHandoffs`). */
+  handoffs?: Map<string, number>;
 }
 
 const MAX_SENT = 20;
+
+/**
+ * How long after the window hands an item to a terminal it opened (W10) its row says the session is opening: the
+ * session's park plugin claims within 60 s of its start, and claude takes a few seconds to start. After that (a
+ * session without the plugin never claims) the row is plainly pending again.
+ */
+export const HANDOFF_LABEL_MS = 90_000;
+
+/**
+ * The items the window handed to a terminal it opened (W10) that no session has claimed yet: id -> the time of that
+ * `run`. No session is `handoff:<token>`, so the core derives these items pending and clears their target: this
+ * reduces the raw events with every target alive.
+ */
+export function pendingHandoffs(events: Event[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const item of reduce(events, () => true).items) {
+    const target = item.target;
+    if (item.status !== 'waiting' || target === null || !target.startsWith('handoff:')) continue;
+    let at = 0;
+    for (const e of events) {
+      if (isEvent(e) && e.type === 'run' && e.id === item.id && e.target === target && e.at > at) at = e.at;
+    }
+    out.set(item.id, at);
+  }
+  return out;
+}
 
 function firstLine(text: string): string {
   for (const line of text.split('\n')) {
@@ -88,8 +116,12 @@ export function buildModel(input: ModelInput): Model {
       const d = describe(item.target, item.related);
       sessionLabel = d.label;
       statusLabel = t(lang, waiting ? 'ext.waiting' : 'ext.inBox', { session: d.name });
-    } else if (item.related) {
-      sessionLabel = describe(item.related.session, item.related).label;
+    } else {
+      if (item.related) sessionLabel = describe(item.related.session, item.related).label;
+      const handedAt = input.handoffs?.get(item.id);
+      if (handedAt !== undefined && now - handedAt < HANDOFF_LABEL_MS) {
+        statusLabel = t(lang, 'ext.handoffPending');
+      }
     }
     return {
       n: i + 1,
