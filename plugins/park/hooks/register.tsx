@@ -311,6 +311,8 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
   slug = workspaceSlug(root)
   closed = false
   shownIds = undefined
+  // Tras /clear el motor no conserva la línea de estado: la sesión nueva la vuelve a fijar
+  shownStatus = undefined
   writer = `s-${id}-${randomTag()}`
   store = createStore({
     fs: {
@@ -495,6 +497,12 @@ async function flush (): Promise<void> {
   saveWarned = false
 }
 
+/**
+ * Justo antes de llenar la caja o de enviar: si mientras tanto empezó un turno, o terminó uno que no
+ * fue normal, en esta vuelta no se hace nada (la siguiente lo vuelve a mirar).
+ */
+const stillFree = () => !busy && lastTurnNormal
+
 /** Solo en una caja vacía: si el dueño tiene texto escrito, se le avisa una vez y se reintenta. */
 async function putInBox (item: Item, n: number): Promise<void> {
   if (host === undefined) return
@@ -505,6 +513,7 @@ async function putInBox (item: Item, n: number): Promise<void> {
     }
     return
   }
+  if (!stillFree()) return
   // Si la caja no lo toma (un diálogo abierto, sin caja), sigue esperando
   if (!(await host.fillBox(item.text)).isFilled) return
   // El aviso de entrega va antes: el de un fallo al guardar, si lo hay, es el que queda a la vista
@@ -524,6 +533,7 @@ async function send (item: Item, n: number): Promise<void> {
   const slash = isSlashText(item.text) ? SLASH_COMMAND.exec(item.text.trimStart()) : null
   const command = slash !== null && (await host.commandNames()).includes(slash[1] ?? '') ? slash : null
   if (command === null && isSlashText(item.text)) return putInBox(item, n)
+  if (!stillFree()) return
   let reason: string | undefined
   try {
     if (command === null) reason = (await host.submit(item.text)).drop
@@ -603,7 +613,9 @@ function showAffected ($: Engine, n: number, item: Item): void {
 async function snapshot (now: number) {
   const [events, sessions] = await Promise.all([store.load(), store.loadSessions(now)])
   const byId = new Map<string, SessionRecord>(sessions.map((record: SessionRecord) => [record.id, record]))
+  // Esta sesión, mientras está abierta, está viva aunque su registro diga otra cosa (un latido que no se escribió)
   const alive = (id: string) => {
+    if (id === sessionId && !closed) return true
     const record = byId.get(id)
     return record !== undefined && isAlive(record, now)
   }
@@ -661,6 +673,11 @@ async function runPark ($: Engine, args: string): Promise<{ text: string }> {
       return { text: t(lang, 'nowSet', { n }) }
     case 'cancel':
       if (!(item.status === 'waiting' || item.status === 'in-box') || !(await commit('cancel', item.id, {}, n, isCancellable))) return { text: t(lang, 'notFound', { n }) }
+      // En la caja de esta sesión: se vacía si tiene justo su texto; lo que el dueño cambió, se queda
+      if (item.status === 'in-box' && item.target === sessionId) {
+        const box = await $.prompt.read().catch(() => undefined)
+        if (box?.text === item.text) await $.prompt.fill({ text: '', mode: 'replace' }).catch(() => undefined)
+      }
       showAffected($, n, item)
       return { text: t(lang, 'cancelled', { n }) }
     case 'up': {

@@ -73,6 +73,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const copies: string[] = []
   // Se llama al preguntar, antes de que conteste el dueño
   const onAsk: { run?: () => void } = {}
+  // Lo que pasa mientras el mod lee la caja (`read`) o lista los comandos (`list`), antes de que se le conteste
+  const during: { read?: () => Promise<void>; list?: () => Promise<void> } = {}
   const copy: { fails?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused' } = {}
   // El id que da el siguiente Bash en segundo plano
   const bash = { backgroundTaskId: 'bg1' }
@@ -95,10 +97,11 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     if (e.origin.kind === 'plugin' && writes.after === 'submit') writes.log = 'EBUSY: resource busy'
     return { text: e.text }
   })
-  on('prompt.read', () => {
+  on('prompt.read', async () => {
     const text = box.text
     box.text += box.typeAfterRead
     box.typeAfterRead = ''
+    await during.read?.()
     return { value: { text, cursor: text.length } }
   })
   on('prompt.fill', ($, e) => {
@@ -142,9 +145,12 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
     if (failures.run !== undefined && e.origin.kind === 'plugin') throw new Error(failures.run)
     return { text: 'no plugin answered' }
   })
-  on('command.list', () => failures.list !== undefined
-    ? { deny: failures.list }
-    : { value: commandNames.map(name => ({ name, description: '', source: 'builtin' as never })) })
+  on('command.list', async () => {
+    await during.list?.()
+    return failures.list !== undefined
+      ? { deny: failures.list }
+      : { value: commandNames.map(name => ({ name, description: '', source: 'builtin' as never })) }
+  })
   on('tool.call', { tool: 'AskUserQuestion' }, ($, e) => {
     const [q] = e.questions
     asks.push({ question: q?.question ?? '', options: (q?.options ?? []).map(option => option.label) })
@@ -204,7 +210,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const writer = (id = 's1') => logOf(id)?.slice(`${WS}/log/`.length, -'.jsonl'.length) ?? ''
   const events = (id = 's1') => (log(id) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, log, writer, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, bash, agent }
+  return { clock, files, log, writer, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, during, bash, agent }
 }
 type World = ReturnType<typeof world>
 
@@ -1668,4 +1674,102 @@ test('R31: el escritor es de este proceso: otro proceso de la misma sesión tien
   expect(w.files.get(OTHER)).toBe(other)
   await park($, 'list')
   expect(lastRows(w.logs)).toEqual([row('en', 1, 'del otro proceso'), row('en', 2, 'de este proceso'), row('en', 3, 'tras recargar')])
+})
+
+// ── Casos menores de la revisión final (C1, C3, C4, C5) ────────────────────────
+
+test('C1: mientras está abierta, la sesión no se da por cerrada aunque su registro sea viejo: lo que espera para ella se entrega', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  // su latido no se pudo escribir en mucho tiempo (por ejemplo, tras suspender el equipo)
+  w.files.set(`${WS}/sessions/s1.json`, JSON.stringify({ ...w.record(), beat: -100_000 }))
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(w.events()).toEqual([expect.objectContaining({ type: 'in-box', id: 'x-ext:0' })])
+})
+
+test('C3: si empieza un turno, o termina uno cortado, mientras se mira la caja, no la llena en esa vuelta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno']))
+  await start($)
+  // un turno que empieza y se corta con Esc mientras el mod lee la caja
+  w.during.read = async () => {
+    w.during.read = undefined
+    await turnStart($)
+    await turnComplete($, 'aborted')
+  }
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual([])
+  // un turno normal: al terminar mira la caja, y justo entonces empieza otro
+  w.during.read = async () => {
+    w.during.read = undefined
+    await turnStart($)
+  }
+  await turnStart($)
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual([])
+  expect(w.events()).toEqual([])
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('C3: con delivery send, si empieza un turno mientras se listan los comandos, no corre el /comando en esa vuelta', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['/compact keep the tests']))
+  await start($)
+  w.during.list = async () => {
+    w.during.list = undefined
+    await turnStart($)
+  }
+  await w.clock.advance(POLL)
+  expect(w.runs).toEqual([])
+  expect(w.events()).toEqual([])
+  await turnComplete($)
+  await w.clock.settle()
+  expect(w.runs).toEqual([expect.objectContaining({ command: 'compact', args: 'keep the tests' })])
+})
+
+test('C4: cancelar el elemento que está en la caja de esta sesión la vacía si tiene justo su texto; si el dueño lo cambió, no la toca', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno\ndos']))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.box.text).toBe('uno\ndos')
+  expect((await park($, 'cancel 1')).text).toBe(t('en', 'cancelled', { n: 1 }))
+  expect(w.box.text).toBe('')
+  expect(w.fillModes).toEqual(['append', 'replace'])
+  // otra vez en la caja; el dueño le agrega algo y luego cancela
+  w.answers.push(t('en', 'ask.thisSession'))
+  await park($, 'run 1')
+  await w.clock.settle()
+  expect(w.box.text).toBe('uno\ndos')
+  w.box.text = 'uno\ndos y tres'
+  expect((await park($, 'cancel 1')).text).toBe(t('en', 'cancelled', { n: 1 }))
+  expect(w.box.text).toBe('uno\ndos y tres')
+  expect(w.fillModes).toEqual(['append', 'replace', 'append'])
+})
+
+test('C4: cancelar un elemento que está en la caja de otra sesión no toca la caja de esta', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  liveSession(w, 's2', 'Otra')
+  writeExt(w, [...waitingFor(['uno'], 's2'), { type: 'in-box', id: 'x-ext:0', session: 's2' }])
+  await start($)
+  w.box.text = 'uno'
+  expect((await park($, 'cancel 1')).text).toBe(t('en', 'cancelled', { n: 1 }))
+  expect(w.box.text).toBe('uno')
+  expect(w.fills).toEqual([])
+})
+
+test('C5: tras /clear la sesión nueva vuelve a fijar la línea de estado aunque diga lo mismo', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 })])
+  w.session.id = 's2'
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  await w.clock.advance(POLL)
+  expect(w.statuses).toEqual([t('en', 'statusLine', { count: 0, waiting: 0 }), t('en', 'statusLine', { count: 0, waiting: 0 })])
 })
