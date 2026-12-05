@@ -786,11 +786,19 @@ async function runItem ($: Engine, requested: number | undefined): Promise<{ tex
     target = sessionId
   } else if (labels.related !== undefined && where === labels.related && relatedRecord !== undefined) {
     target = relatedRecord.id
+  } else if (where === labels.otherOpen && others.length === 1) {
+    // Con una sola otra sesión abierta no hay nada que elegir: se confirma con su nombre (E1); el
+    // nombre de una sesión no es texto de un elemento. Cancelar o cerrar no escribe nada.
+    const [only] = others
+    const yes = t(lang, 'ask.yes')
+    if (only === undefined) return help
+    const answer = await ask(t(lang, 'ask.confirmSession', { n, session: labelOf(only) }), [yes, t(lang, 'ask.cancel')])
+    if (answer !== yes) return help
+    target = only.id
   } else if (where === labels.otherOpen) {
-    // Con una sola otra sesión abierta no hay nada que elegir: 2–4 opciones es lo que muestra el diálogo
     const choices = others.slice(0, ASK_MAX)
     const shown = labelsOf(choices)
-    const answer = choices.length === 1 ? shown[0] : await ask(t(lang, 'ask.whichSession'), shown)
+    const answer = await ask(t(lang, 'ask.whichSession'), shown)
     if (answer === undefined) return help
     // Una etiqueta o un nombre exactos, o un prefijo de id que solo lleve a una sesión; lo vacío no elige nada
     const text = answer.trim()

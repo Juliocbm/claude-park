@@ -1349,14 +1349,22 @@ test('run 1 hacia otra sesión viva pregunta cuál por su nombre y manda el run 
   expect(answer.text).toBe(t('en', 'queued', { n: 1 }))
 })
 
-test('con una sola otra sesión abierta no pregunta cuál: el run va a esa', { options: { language: 'en' } }, async ($, on) => {
+test('E1: con una sola otra sesión abierta pide confirmar con su nombre; Cancelar o cerrar no escribe nada, Sí manda el run a esa', { options: { language: 'es' } }, async ($, on) => {
   const w = world(on)
   liveSession(w, 's2', 'Bloque Cobros')
   await start($)
   await park($, 'uno')
-  w.answers.push(t('en', 'ask.otherOpen'))
-  await park($, 'run 1')
-  expect(w.asks).toHaveLength(1)
+  const before = w.log()
+  w.answers.push(t('es', 'ask.otherOpen'), t('es', 'ask.cancel'))
+  expect((await park($, 'run 1')).text).toBe(MESSAGES.es['cmd.help'])
+  expect(w.asks[1]).toEqual({ question: t('es', 'ask.confirmSession', { n: 1, session: 'Bloque Cobros' }), options: [t('es', 'ask.yes'), t('es', 'ask.cancel')] })
+  w.answers.push(t('es', 'ask.otherOpen'), null)
+  expect((await park($, 'run 1')).text).toBe(MESSAGES.es['cmd.help'])
+  expect(w.log()).toBe(before)
+  // la pregunta no lleva el texto del elemento
+  expect(JSON.stringify(w.asks)).not.toContain('uno')
+  w.answers.push(t('es', 'ask.otherOpen'), t('es', 'ask.yes'))
+  expect((await park($, 'run 1')).text).toBe(t('es', 'queued', { n: 1 }))
   expect(w.events()[1]).toMatchObject({ type: 'run', target: 's2' })
 })
 
