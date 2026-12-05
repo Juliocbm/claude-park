@@ -53,7 +53,8 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const commands: { name: string; description: string; argumentHint?: string; immediate?: true }[] = []
   const settings: Record<string, unknown> = {}
   // Lo que cambia entre pruebas: el id de la sesión (cambia con /clear), la raíz, su conversación y la superficie
-  const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[], transcriptPath: '' }
+  // `surfaces`: lo que contesta `$.session.surfaces()` (el REPL en la terminal; vacío en un `claude -p`)
+  const session = { id: 's1', root: ROOT, surface: 'terminal' as string | null, surfaces: ['terminal'] as string[], messages: [] as { role: 'user' | 'assistant'; text: string; toolUses: [] }[], transcriptPath: '' }
   // La caja del chat y lo que la sesión recibe: lo escrito en la caja, los mensajes, los comandos, los avisos y la línea de estado
   // `typeAfterRead`: lo que el dueño teclea justo después de que el mod lee la caja
   const box = { text: '', typeAfterRead: '' }
@@ -95,6 +96,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   on('session.id', () => ({ value: session.id }))
   on('session.root', () => ({ value: session.root }))
   on('session.surface', () => ({ value: session.surface as never }))
+  on('session.surfaces', () => ({ value: [...session.surfaces] as never }))
   on('session.messages', () => ({ value: session.messages }))
   on('prompt.submit', ($, e) => {
     prompts.push({ text: e.text, origin: e.origin })
@@ -2113,4 +2115,33 @@ test('W10: pasados 60 s desde que se abrió la sesión se deja de buscar lo que 
   expect(ownRuns(w)).toEqual([])
   expect(w.fills).toEqual([])
   expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
+})
+
+test('M1: solo una sesión interactiva toma el handoff: sin la terminal entre sus superficies no escribe nada ni gasta el token, y lo toma cuando aparece', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  // Al arrancar la lista puede estar aún vacía (y siempre lo está en un `claude -p` que heredó la variable)
+  w.session.surfaces = []
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
+  expect(w.fills).toEqual([])
+  w.session.surfaces = ['terminal']
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s1'])
+  expect(w.kv.get('handoff-claimed:tok123')).toBe(5_000)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('M1: una sesión que solo dibuja en otra superficie (sin la terminal) no toma el handoff', async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  w.session.surfaces = ['vscode']
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
+  expect(w.fills).toEqual([])
 })

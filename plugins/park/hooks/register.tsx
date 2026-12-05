@@ -431,7 +431,8 @@ async function titlesNearEnd (path: string, reads: number): Promise<{ custom: st
  * `handoff:<token>`, que ninguna sesión es. La sesión que arranca con ese token los hace suyos (un
  * `run` hacia ella) y la entrega de siempre hace el resto. Se toma una vez, cuando escribió al menos un
  * `run`: lo recuerda este módulo y `$.store` (otra carga del mod, o un proceso hijo que herede la
- * variable, no lo vuelve a tomar); sin nada tomado se reintenta en cada vuelta hasta `handoffUntil`. Si
+ * variable, no lo vuelve a tomar); sin nada tomado, o mientras la sesión no tenga la terminal entre sus
+ * superficies, se reintenta en cada vuelta hasta `handoffUntil`. Si
  * falla, nada se pierde: para los demás `handoff:<token>` nunca está viva y el elemento se ve pendiente.
  */
 async function claimHandoff ($: Engine): Promise<void> {
@@ -446,6 +447,9 @@ async function claimHandoff ($: Engine): Promise<void> {
     handoffUntil = undefined
     return
   }
+  // Solo el REPL de la terminal que abrió la ventana: un `claude -p` hijo que heredó la variable no dibuja en
+  // ninguna superficie. Al arrancar la lista puede estar aún vacía: sin gastar el token, la vuelta lo reintenta
+  if (!(await $.session.surfaces()).includes('terminal')) return
   // Con los estados crudos: con los derivados, lo que espera a `handoff:<token>` ya se ve pendiente
   const { items } = reduce(await store.load(), () => true)
   const at = await $.clock.now()
