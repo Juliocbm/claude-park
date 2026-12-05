@@ -1920,14 +1920,76 @@ test('W11: el latido vuelve a leer el título como mucho cada 30 s; si la lectur
   expect(w.record().name).toBe('Segundo')
 })
 
-test('W11: de una conversación grande lee solo los últimos 64 KiB, aunque corten una línea', async ($, on) => {
+/** `n` filas de conversación de `bytes` bytes cada una (con su salto de línea), para alejar un título del final. */
+const filler = (n: number, bytes: number) => Array.from({ length: n }, () => chatRow('x'.repeat(bytes - 1 - chatRow('').length))).join('\n') + '\n'
+const sizeOf = (w: World) => new TextEncoder().encode(w.files.get(TRANSCRIPT_KEY) ?? '').length
+const transcriptRanges = (w: World) => w.reads.ranges.filter(range => range.path === TRANSCRIPT_KEY)
+
+test("W11': al abrir, un título a unos 200 KiB del final se encuentra yendo hacia atrás por ventanas; la lectura de cada 30 s es un solo final de 64 KiB", async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'This session is being continued from a previous conversation', toolUses: [] }]
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, filler(30, 4_096) + rows(customRow('Estado del proyecto'), aiRow('Revisión')) + filler(50, 4_096))
+  const size = sizeOf(w)
+  await start($)
+  expect(w.record().name).toBe('Estado del proyecto')
+  // ventanas de 64 KiB que retroceden 60 KiB cada una: la cuarta llega al título
+  const atOpen = transcriptRanges(w)
+  expect(atOpen.map(range => range.offset)).toEqual([0, 1, 2, 3].map(i => size - 65_536 - i * 61_440))
+  expect(atOpen.every(range => range.length === 65_536)).toBe(true)
+  await w.clock.advance(30_000)
+  expect(transcriptRanges(w).slice(atOpen.length)).toEqual([{ path: TRANSCRIPT_KEY, offset: size - 65_536, length: 65_536 }])
+  expect(w.record().name).toBe('Estado del proyecto')
+})
+
+test("W11': si la primera ventana con título solo trae el automático, mira una más: el custom-title escrito justo antes gana", async ($, on) => {
   const w = world(on)
   w.session.transcriptPath = TRANSCRIPT
-  w.files.set(TRANSCRIPT_KEY, rows(customRow('Fuera de la ventana'), chatRow('x'.repeat(70_000)), aiRow('Dentro de la ventana')))
-  const size = new TextEncoder().encode(w.files.get(TRANSCRIPT_KEY) ?? '').length
+  const ai = aiRow('Auto title')
+  // el ai-title empieza justo donde empieza la última ventana; su custom-title queda antes del borde
+  w.files.set(TRANSCRIPT_KEY, rows(chatRow('inicio'), customRow('Owner title'), ai) + filler(1, 65_536 - ai.length - 1))
+  const size = sizeOf(w)
+  expect(w.files.get(TRANSCRIPT_KEY)?.slice(size - 65_536).startsWith(ai)).toBe(true)
   await start($)
-  expect(w.reads.ranges).toEqual([{ path: TRANSCRIPT_KEY, offset: size - 65_536, length: 65_536 }])
-  expect(w.record().name).toBe('Dentro de la ventana')
+  expect(w.record().name).toBe('Owner title')
+})
+
+test("W11': en la ventana de más atrás, un ai-title más viejo no reemplaza al más cercano al final", async ($, on) => {
+  const w = world(on)
+  w.session.transcriptPath = TRANSCRIPT
+  // el nuevo, en la última ventana pero fuera del solape; el viejo, solo en la anterior
+  w.files.set(TRANSCRIPT_KEY, rows(chatRow('inicio'), aiRow('Old title')) + filler(20, 4_096) + rows(aiRow('New title')) + filler(1, 2_000))
+  await start($)
+  expect(w.record().name).toBe('New title')
+  expect(transcriptRanges(w)).toHaveLength(2)
+})
+
+test("W11': una fila de título cortada por el borde de una ventana se lee entera en la anterior (las ventanas se solapan)", async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'primera línea', toolUses: [] }]
+  w.session.transcriptPath = TRANSCRIPT
+  const ai = aiRow('Cut title')
+  // el borde de la última ventana cae a la mitad del ai-title
+  const half = Math.floor(ai.length / 2)
+  w.files.set(TRANSCRIPT_KEY, rows(chatRow('inicio'), ai) + filler(1, 65_536 - (ai.length - half) - 1))
+  const size = sizeOf(w)
+  expect(w.files.get(TRANSCRIPT_KEY)?.slice(size - 65_536).startsWith(ai.slice(half))).toBe(true)
+  await start($)
+  expect(w.record().name).toBe('Cut title')
+})
+
+test("W11': sin títulos en el último MiB queda la primera línea, sin leer más allá de 1 MiB (16 lecturas como mucho)", async ($, on) => {
+  const w = world(on)
+  w.session.messages = [{ role: 'user', text: 'primera línea', toolUses: [] }]
+  w.session.transcriptPath = TRANSCRIPT
+  w.files.set(TRANSCRIPT_KEY, rows(customRow('Muy vieja')) + filler(300, 4_096))
+  const size = sizeOf(w)
+  await start($)
+  expect(w.record().name).toBe('primera línea')
+  const ranges = transcriptRanges(w)
+  expect(ranges.length).toBe(16)
+  expect(ranges.every(range => (range.offset ?? 0) >= size - 1_048_576)).toBe(true)
+  expect(ranges.reduce((sum, range) => sum + (range.length ?? 0), 0)).toBe(1_048_576)
 })
 
 test('W11: tras /clear la sesión nueva toma el título de su propia conversación, no el de la anterior', async ($, on) => {
@@ -2026,4 +2088,29 @@ test('W10: si al arrancar no se puede guardar, /park se registra igual y la sesi
   expect(ownRuns(w)).toEqual(['x-ext:0 → s2'])
   await w.clock.advance(POLL)
   expect(w.fills).toEqual(['uno'])
+})
+
+test('W10: un elemento que la ventana escribe después del arranque se toma igual dentro de los 60 s; el token no se gasta mientras no se tomó nada', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  await start($)
+  expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
+  // la ventana escribe 2 s después
+  await w.clock.advance(POLL)
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s1'])
+  expect(w.kv.get('handoff-claimed:tok123')).toBe(5_000)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+})
+
+test('W10: pasados 60 s desde que se abrió la sesión se deja de buscar lo que llegue con ese token', async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  await start($)
+  await w.clock.advance(62_000)
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.fills).toEqual([])
+  expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
 })

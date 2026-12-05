@@ -24,10 +24,17 @@ type SessionState = 'busy' | 'background' | 'idle'
 type SessionRecord = { id: string; name: string; state: SessionState; beat: number }
 // La longitud máxima del nombre de la sesión cuando sale del primer mensaje del dueño
 const NAME_MAX = 40
-// El título de la pestaña se busca en este final de la conversación (bytes), al abrir la sesión y en
-// el latido, como mucho cada `TITLE_EVERY_MS`: la conversación puede pesar decenas de MB
+// El título de la pestaña se busca en este final de la conversación (bytes), en el latido, como mucho
+// cada `TITLE_EVERY_MS`: la conversación puede pesar decenas de MB
 const TITLE_TAIL_BYTES = 65_536
 const TITLE_EVERY_MS = 30_000
+// W11': al abrir, si el final no trae título, se retrocede por ventanas de `TITLE_TAIL_BYTES` hasta
+// `TITLE_DEEP_READS` lecturas (1 MiB). Se solapan `TITLE_OVERLAP_BYTES`: una fila que corta el borde
+// de una ventana queda entera en la anterior
+const TITLE_DEEP_READS = 16
+const TITLE_OVERLAP_BYTES = 4_096
+// W10: cuánto tiempo tras abrir la sesión se sigue buscando, en cada vuelta, lo que la ventana le manda
+const HANDOFF_WINDOW_MS = 60_000
 // Un bloque `<etiqueta>…</etiqueta>` al principio de una línea: lo que el motor o una extensión
 // ponen en un mensaje del dueño (el registro de un comando, un recordatorio, `<browser_instruction>`)
 const TAGGED_BLOCK = /^[ \t]*<([A-Za-z][\w:.-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gm
@@ -122,8 +129,10 @@ let customTitle: string | null = null
 let aiTitle: string | null = null
 let firstLineName = ''
 let titleReadAt: number | undefined
-// El `PARK_HANDOFF` que este proceso ya tomó (W10): otra apertura de sesión no lo vuelve a tomar
+// El `PARK_HANDOFF` que este proceso ya tomó (W10): otra apertura de sesión no lo vuelve a tomar.
+// Mientras no tomó nada, se reintenta en cada vuelta hasta `handoffUntil`
 let handoffClaimed: string | undefined
+let handoffUntil: number | undefined
 // Los ids, en orden, de la última `/park list` que mostró esta sesión (más lo que aparcó después): los
 // números de los comandos van con ella (R30). Sin lista mostrada, van con la pila de ahora.
 let shownIds: string[] | undefined
@@ -362,6 +371,7 @@ async function openSession ($: Engine, id: string, startRoot: string): Promise<v
   aiTitle = null
   titleReadAt = undefined
   updateName()
+  handoffUntil = (await $.clock.now()) + HANDOFF_WINDOW_MS
 }
 
 /** El nombre de la sesión con lo que se sabe ahora (W11). */
@@ -371,52 +381,96 @@ function updateName (): void {
 
 /**
  * Busca el título de la pestaña en el final de la conversación (W11), en el latido: en el primero tras
- * abrir la sesión y después como mucho cada `TITLE_EVERY_MS`. Si no se puede leer (una sesión nueva
- * aún no tiene archivo) o el final no trae un título, se quedan los que ya se habían visto.
+ * abrir la sesión y después como mucho cada `TITLE_EVERY_MS`. La primera lectura tras abrir (aún sin
+ * títulos: la apertura los vacía) retrocede hasta 1 MiB si hace falta (W11'); las demás leen solo el
+ * final. Si no se puede leer (una sesión nueva aún no tiene archivo) o no aparece un título, se quedan
+ * los que ya se habían visto.
  */
 async function refreshTitle (): Promise<void> {
   if (host === undefined) return
   const now = await host.now()
+  const opening = titleReadAt === undefined
   if (titleReadAt !== undefined && now - titleReadAt < TITLE_EVERY_MS) return
   titleReadAt = now
   try {
     const path = await host.transcriptPath()
     if (path !== '') {
-      const size = await host.fileSize(path)
-      const offset = Math.max(0, size - TITLE_TAIL_BYTES)
-      if (size > offset) {
-        const found = titlesFromTranscript(await host.readRange(path, offset, size - offset))
-        customTitle = found.custom ?? customTitle
-        aiTitle = found.ai ?? aiTitle
-      }
+      const found = await titlesNearEnd(path, opening ? TITLE_DEEP_READS : 1)
+      customTitle = found.custom ?? customTitle
+      aiTitle = found.ai ?? aiTitle
     }
   } catch {}
   updateName()
 }
 
 /**
+ * Los títulos más recientes de la conversación, en hasta `reads` ventanas desde el final hacia atrás.
+ * Se detiene en la primera ventana con un título; si solo trae el automático, mira una ventana más: el
+ * del dueño se escribe justo antes que él y el borde pudo dejarlo fuera.
+ */
+async function titlesNearEnd (path: string, reads: number): Promise<{ custom: string | null; ai: string | null }> {
+  let custom: string | null = null
+  let ai: string | null = null
+  if (host === undefined) return { custom, ai }
+  let end = await host.fileSize(path)
+  let lookedPast = false
+  for (let i = 0; i < reads && end > 0; i++) {
+    const offset = Math.max(0, end - TITLE_TAIL_BYTES)
+    const found = titlesFromTranscript(await host.readRange(path, offset, end - offset))
+    custom ??= found.custom
+    ai ??= found.ai
+    if (custom !== null || (ai !== null && lookedPast) || offset === 0) break
+    if (ai !== null) lookedPast = true
+    end = offset + TITLE_OVERLAP_BYTES
+  }
+  return { custom, ai }
+}
+
+/**
  * W10: la ventana abre una terminal con `PARK_HANDOFF=<token>` y deja sus elementos esperando a
  * `handoff:<token>`, que ninguna sesión es. La sesión que arranca con ese token los hace suyos (un
- * `run` hacia ella) y la entrega de siempre hace el resto. Se toma una vez: lo recuerda este módulo y
- * `$.store` (otra carga del mod, o un proceso hijo que herede la variable, no lo vuelve a tomar). Si
+ * `run` hacia ella) y la entrega de siempre hace el resto. Se toma una vez, cuando escribió al menos un
+ * `run`: lo recuerda este módulo y `$.store` (otra carga del mod, o un proceso hijo que herede la
+ * variable, no lo vuelve a tomar); sin nada tomado se reintenta en cada vuelta hasta `handoffUntil`. Si
  * falla, nada se pierde: para los demás `handoff:<token>` nunca está viva y el elemento se ve pendiente.
  */
 async function claimHandoff ($: Engine): Promise<void> {
   const token = await $.env.get('PARK_HANDOFF')
-  if (token === undefined || token === '' || token === handoffClaimed) return
+  if (token === undefined || token === '' || token === handoffClaimed) {
+    handoffUntil = undefined
+    return
+  }
   const claimed = `handoff-claimed:${token}`
   if ((await $.store.get(claimed).catch(() => undefined)) !== undefined) {
     handoffClaimed = token
+    handoffUntil = undefined
     return
   }
   // Con los estados crudos: con los derivados, lo que espera a `handoff:<token>` ya se ve pendiente
   const { items } = reduce(await store.load(), () => true)
   const at = await $.clock.now()
+  let taken = 0
   for (const item of items) {
-    if (item.status === 'waiting' && item.target === `handoff:${token}`) await store.append('run', item.id, { target: sessionId }, at)
+    if (item.status === 'waiting' && item.target === `handoff:${token}`) {
+      await store.append('run', item.id, { target: sessionId }, at)
+      taken++
+    }
   }
+  // Sin nada tomado el token no se gasta: lo que la ventana escriba en los próximos segundos llega igual
+  if (taken === 0) return
   handoffClaimed = token
+  handoffUntil = undefined
   await $.store.set(claimed, at).catch(() => undefined)
+}
+
+/** Desde la vuelta de entrega: otro intento mientras dura la ventana de `HANDOFF_WINDOW_MS`; luego se deja. */
+async function retryHandoff ($: Engine): Promise<void> {
+  if (handoffUntil === undefined) return
+  if ((await $.clock.now()) > handoffUntil) {
+    handoffUntil = undefined
+    return
+  }
+  await claimHandoff($)
 }
 
 /** 8 caracteres al azar en base 36, nuevos cada vez que se abre una sesión (R31). */
@@ -428,7 +482,11 @@ function randomTag (): string {
 function startTimers ($: Engine): void {
   stopTimers()
   beatTimer = $.clock.every(BEAT_MS, () => { void beatSafely() })
-  pollTimer = $.clock.every(POLL_MS, () => { if (!busy) void tryDeliver() })
+  pollTimer = $.clock.every(POLL_MS, () => {
+    // En la cadena de entregas, antes de la entrega de esta vuelta
+    if (handoffUntil !== undefined) void serial(() => retryHandoff($))
+    if (!busy) void tryDeliver()
+  })
 }
 
 function stopTimers (): void {
