@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseLog, formatEvent, reduce } from '../src/core/events.js'
+import { isEvent, parseLog, formatEvent, reduce } from '../src/core/events.js'
 
 /** Arma un evento a mano. */
 function ev(w, n, at, type, id, data = {}) {
@@ -197,4 +197,39 @@ test('parseLog salta lineas vacias o rotas sin lanzar', () => {
   assert.deepEqual(parseLog(text), [a, b])
   assert.deepEqual(parseLog(''), [])
   assert.deepEqual(parseLog('[1,2]\nnull\n"x"\n'), [])
+})
+
+test('D1: isEvent exige type, id y w de texto, at finito y n entero; text de texto en add, edit y sent; target de texto en run', () => {
+  assert.equal(isEvent(add('a', 1, 1)), true)
+  assert.equal(isEvent(ev('a', 1, 1, 'run', 'a:0', { target: 's1' })), true)
+  assert.equal(isEvent(ev('a', 1, 1, 'remove', 'a:0')), true)
+  const bad = [
+    null, 'texto', 42, [],
+    { ...add('a', 1, 1), type: 7 }, { ...add('a', 1, 1), id: null }, { ...add('a', 1, 1), w: undefined },
+    { ...add('a', 1, 1), at: '1' }, { ...add('a', 1, 1), at: Number.NaN }, { ...add('a', 1, 1), at: Number.POSITIVE_INFINITY },
+    { ...add('a', 1, 1), n: 1.5 }, { ...add('a', 1, 1), n: '1' },
+    ev('a', 1, 1, 'add', 'a:1'), ev('a', 1, 1, 'add', 'a:1', { text: 5 }),
+    ev('a', 1, 1, 'edit', 'a:0'), ev('a', 1, 1, 'sent', 'a:0', { session: 's1' }),
+    ev('a', 1, 1, 'run', 'a:0'), ev('a', 1, 1, 'run', 'a:0', { target: null }),
+  ]
+  for (const e of bad) assert.equal(isEvent(e), false, JSON.stringify(e))
+})
+
+test('D1: reduce salta los eventos con forma rota que llegan como JSON válido', () => {
+  const lines = [
+    JSON.stringify(add('a', 0, 1, 'uno')),
+    // un add sin texto, un add con at de texto, un edit sin texto, un run sin destino y uno con n no entero
+    JSON.stringify(ev('a', 1, 2, 'add', 'a:1')),
+    JSON.stringify({ ...add('a', 2, 3, 'tres'), at: '3' }),
+    JSON.stringify(ev('a', 3, 4, 'edit', 'a:0')),
+    JSON.stringify(ev('a', 4, 5, 'run', 'a:0')),
+    JSON.stringify({ ...ev('a', 5, 6, 'remove', 'a:0'), n: 5.5 }),
+    // y un sent sin texto sobre un elemento en espera
+    JSON.stringify(add('a', 6, 7, 'siete')),
+    JSON.stringify(ev('a', 7, 8, 'run', 'a:6', { target: 's1' })),
+    JSON.stringify(ev('a', 8, 9, 'sent', 'a:6', { session: 's1' })),
+  ].join('\n')
+  const { items, sent } = reduce(parseLog(lines), alive)
+  assert.deepEqual(items.map((i) => [i.id, i.text, i.status, i.target]), [['a:0', 'uno', 'pending', null], ['a:6', 'siete', 'waiting', 's1']])
+  assert.deepEqual(sent, [])
 })

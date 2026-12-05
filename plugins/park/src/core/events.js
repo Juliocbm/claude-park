@@ -63,6 +63,28 @@ export function parseLog(text) {
   return events
 }
 
+/** Los tipos cuyo evento lleva el texto del elemento. */
+const WITH_TEXT = new Set(['add', 'edit', 'sent'])
+
+/**
+ * Si un valor tiene la forma de un evento: `type`, `id` y `w` de texto, `at`
+ * finito y `n` entero; además `text` de texto en `add`, `edit` y `sent`, y
+ * `target` de texto en `run`. Una línea JSON válida sin esa forma (escrita a
+ * medias, o por otra versión) se salta al calcular la pila.
+ *
+ * @param {unknown} e
+ * @returns {e is Event}
+ */
+export function isEvent(e) {
+  if (e === null || typeof e !== 'object' || Array.isArray(e)) return false
+  const { type, id, w, at, n, text, target } = /** @type {Record<string, unknown>} */ (e)
+  if (typeof type !== 'string' || typeof id !== 'string' || typeof w !== 'string') return false
+  if (typeof at !== 'number' || !Number.isFinite(at) || !Number.isInteger(n)) return false
+  if (WITH_TEXT.has(type) && typeof text !== 'string') return false
+  if (type === 'run' && typeof target !== 'string') return false
+  return true
+}
+
 /**
  * Serializa un evento como una línea de registro.
  *
@@ -75,8 +97,9 @@ export function formatEvent(event) {
 
 /**
  * Calcula la pila a partir de los eventos de todos los escritores. Ordena por
- * `at`, luego `w`, luego `n`, y los aplica; ignora los eventos de elementos que
- * no existen o ya se quitaron y las transiciones que no están permitidas.
+ * `at`, luego `w`, luego `n`, y los aplica; ignora los eventos sin la forma de
+ * un evento (`isEvent`), los de elementos que no existen o ya se quitaron y las
+ * transiciones que no están permitidas.
  *
  * @param {Event[]} events
  * @param {(sessionId: string) => boolean} alive Si una sesión sigue viva.
@@ -84,7 +107,7 @@ export function formatEvent(event) {
  *   la pila; `sent`: enviados, el más reciente primero.
  */
 export function reduce(events, alive) {
-  const sorted = [...events].sort((a, b) => a.at - b.at || compareText(a.w, b.w) || a.n - b.n)
+  const sorted = events.filter(isEvent).sort((a, b) => a.at - b.at || compareText(a.w, b.w) || a.n - b.n)
 
   /** @type {Map<string, Item>} */
   const byId = new Map()
