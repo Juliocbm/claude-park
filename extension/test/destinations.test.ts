@@ -10,6 +10,7 @@ import {
   newHandoffToken,
   openQuery,
   terminalSpec,
+  usableDestinations,
 } from '../src/destinations.ts';
 
 const NOW = 1_000_000;
@@ -163,4 +164,18 @@ test('two-event outcome from waiting too (same timestamp)', () => {
   const r = reduce([add, wait, run, sent] as never, () => false);
   assert.equal(r.items.length, 0);
   assert.equal(r.sent[0].sentSession, 'new-vscode');
+});
+
+test('E3: the VS Code link needs the Claude Code extension; terminal options need a native claude', () => {
+  const item = { related: { session: UUID, name: 'Gone', account: 'default' } };
+  const all = destinationsFor(item, [rec('a')], NOW, root, 'en');
+  assert.deepEqual(all.map((x) => x.kind), ['resume', 'session', 'newVscode', 'newTerminal']);
+  const kinds = (can: { terminal: boolean; vscodeLink: boolean }) => usableDestinations(all, can).map((x) => x.kind);
+  assert.deepEqual(kinds({ terminal: true, vscodeLink: true }), ['resume', 'session', 'newVscode', 'newTerminal']);
+  // no Claude Code extension: openExternal would still resolve true and the item would go to Sent with no session
+  assert.deepEqual(kinds({ terminal: true, vscodeLink: false }), ['resume', 'session', 'newTerminal']);
+  // no native claude: resume falls back to the link
+  assert.deepEqual(kinds({ terminal: false, vscodeLink: true }), ['resume', 'session', 'newVscode']);
+  // neither: only the open sessions (their own park plugin delivers)
+  assert.deepEqual(kinds({ terminal: false, vscodeLink: false }), ['session']);
 });

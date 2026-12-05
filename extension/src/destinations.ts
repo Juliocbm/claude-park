@@ -76,6 +76,27 @@ export function destinationsFor(
 }
 
 /**
+ * The destinations this window can actually open. A terminal (new, or a resume) needs a native claude; without one a
+ * resume falls back to the Claude Code link, which, like a new VS Code session, needs the Claude Code extension
+ * (without it `openExternal` still resolves true and the item would leave the pile for no session). Open sessions
+ * need neither: their own park plugin delivers.
+ */
+export function usableDestinations(all: Destination[], can: { terminal: boolean; vscodeLink: boolean }): Destination[] {
+  return all.filter((d) => {
+    switch (d.kind) {
+      case 'session':
+        return true;
+      case 'newTerminal':
+        return can.terminal;
+      case 'newVscode':
+        return can.vscodeLink;
+      case 'resume':
+        return can.terminal || can.vscodeLink;
+    }
+  });
+}
+
+/**
  * The query of the Claude Code extension's `/open` URI handler (it reads it with URLSearchParams). The host builds the
  * URI with `Uri.from({ ..., query })`, never `Uri.parse` (which would percent-decode `&`, `+` and `%XX` in the text).
  * With `sessionId` it adds `session=` (unverified live: best-effort fallback only).

@@ -17,6 +17,7 @@ import {
   newHandoffToken,
   terminalSpec,
   openQuery,
+  usableDestinations,
   type Destination,
   type WorkspaceSession,
 } from './destinations.ts';
@@ -40,6 +41,8 @@ function isFile(p: string): boolean {
 
 const DEBOUNCE_MS = 200;
 const POLL_MS = 2000;
+/** The Claude Code extension: its id is also the authority of its `/open` link. */
+const CLAUDE_CODE = 'anthropic.claude-code';
 
 /** Computed for every post: the setting may change while the view stays alive. */
 function currentLang(): Lang {
@@ -323,7 +326,10 @@ class Pile implements vscode.Disposable {
     if (!item || (item.status !== 'pending' && item.status !== 'waiting')) return;
     const claudePath = this.claudePath();
     const all = destinationsFor(item, this.sessions, Date.now(), place.root, lang, process.platform === 'win32');
-    const dests = claudePath === null ? all.filter((d) => d.kind !== 'newTerminal') : all;
+    const dests = usableDestinations(all, {
+      terminal: claudePath !== null,
+      vscodeLink: vscode.extensions.getExtension(CLAUDE_CODE) !== undefined,
+    });
     const picks = dests.map((d) => ({
       label: d.label,
       detail: d.kind === 'session' ? d.detail : undefined,
@@ -408,7 +414,7 @@ class Pile implements vscode.Disposable {
 
   /** The Claude Code `/open` link. Built with Uri.from: Uri.parse would percent-decode the encoded query. */
   private async openLink(query: string): Promise<void> {
-    const uri = vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: 'anthropic.claude-code', path: '/open', query });
+    const uri = vscode.Uri.from({ scheme: vscode.env.uriScheme, authority: CLAUDE_CODE, path: '/open', query });
     const ok = await vscode.env.openExternal(uri);
     if (!ok) throw new Error('openExternal declined');
   }
