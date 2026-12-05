@@ -122,6 +122,8 @@ let customTitle: string | null = null
 let aiTitle: string | null = null
 let firstLineName = ''
 let titleReadAt: number | undefined
+// El `PARK_HANDOFF` que este proceso ya tomó (W10): otra apertura de sesión no lo vuelve a tomar
+let handoffClaimed: string | undefined
 // Los ids, en orden, de la última `/park list` que mostró esta sesión (más lo que aparcó después): los
 // números de los comandos van con ella (R30). Sin lista mostrada, van con la pila de ahora.
 let shownIds: string[] | undefined
@@ -163,6 +165,8 @@ export const register: Register = (on, options) => {
     await openSession($, id, await startRoot($, id))
     startTimers($)
     await beatSafely()
+    // Lo que la ventana mandó a esta terminal; la entrega de cada `POLL_MS` lo pone en la caja (o lo envía)
+    await claimHandoff($).catch(reportFailure)
 
     await $.command.register({
       name: 'park',
@@ -287,6 +291,8 @@ export const register: Register = (on, options) => {
         applyTurn(initialTurn())
         startTimers($)
         await beatSafely()
+        // Solo si al arrancar no se pudo tomar: el token es del proceso, se toma una vez
+        await claimHandoff($).catch(reportFailure)
       }
     }
     return result
@@ -386,6 +392,31 @@ async function refreshTitle (): Promise<void> {
     }
   } catch {}
   updateName()
+}
+
+/**
+ * W10: la ventana abre una terminal con `PARK_HANDOFF=<token>` y deja sus elementos esperando a
+ * `handoff:<token>`, que ninguna sesión es. La sesión que arranca con ese token los hace suyos (un
+ * `run` hacia ella) y la entrega de siempre hace el resto. Se toma una vez: lo recuerda este módulo y
+ * `$.store` (otra carga del mod, o un proceso hijo que herede la variable, no lo vuelve a tomar). Si
+ * falla, nada se pierde: para los demás `handoff:<token>` nunca está viva y el elemento se ve pendiente.
+ */
+async function claimHandoff ($: Engine): Promise<void> {
+  const token = await $.env.get('PARK_HANDOFF')
+  if (token === undefined || token === '' || token === handoffClaimed) return
+  const claimed = `handoff-claimed:${token}`
+  if ((await $.store.get(claimed).catch(() => undefined)) !== undefined) {
+    handoffClaimed = token
+    return
+  }
+  // Con los estados crudos: con los derivados, lo que espera a `handoff:<token>` ya se ve pendiente
+  const { items } = reduce(await store.load(), () => true)
+  const at = await $.clock.now()
+  for (const item of items) {
+    if (item.status === 'waiting' && item.target === `handoff:${token}`) await store.append('run', item.id, { target: sessionId }, at)
+  }
+  handoffClaimed = token
+  await $.store.set(claimed, at).catch(() => undefined)
 }
 
 /** 8 caracteres al azar en base 36, nuevos cada vez que se abre una sesión (R31). */

@@ -27,11 +27,17 @@ type Lang = 'en' | 'es'
 function world (on: On, env: Record<string, string> = {}, store: Record<string, unknown> | 'fails' = {}) {
   const clock = mock.clock(on, { now: 1_000 })
   mock.env(on, { USERPROFILE: HOME, ...env })
+  // El almacén propio del mod (`$.store`), en memoria y a la vista de la prueba
+  const kv = new Map<string, unknown>(store === 'fails' ? [] : Object.entries(store))
   if (store === 'fails') {
     on('store.get', () => ({ deny: 'store down' }))
     on('store.set', () => ({ deny: 'store down' }))
   } else {
-    mock.store(on, store)
+    on('store.get', ($, e) => ({ value: kv.get(e.key) }))
+    on('store.set', ($, e) => {
+      kv.set(e.key, JSON.parse(JSON.stringify(e.value)))
+      return { value: undefined }
+    })
   }
   // Los archivos, con la hora (la del reloj, y un poco más en cada escritura: dos escrituras nunca tienen la
   // misma) a la que se escribió cada uno, la plante la prueba o el mod
@@ -224,7 +230,7 @@ function world (on: On, env: Record<string, string> = {}, store: Record<string, 
   const writer = (id = 's1') => logOf(id)?.slice(`${WS}/log/`.length, -'.jsonl'.length) ?? ''
   const events = (id = 's1') => (log(id) ?? '').split('\n').filter(Boolean).map(line => JSON.parse(line))
   const record = (id = 's1') => JSON.parse(files.get(`${WS}/sessions/${id}.json`) ?? 'null')
-  return { clock, files, log, writer, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, during, bash, agent }
+  return { clock, kv, files, log, writer, logs, commands, settings, session, events, record, box, fill, submit, fills, fillModes, prompts, runs, failures, writes, toasts, statuses, reads, asks, answers, copies, copy, onAsk, during, bash, agent }
 }
 type World = ReturnType<typeof world>
 
@@ -1939,4 +1945,85 @@ test('W11: tras /clear la sesión nueva toma el título de su propia conversaci�
   await w.clock.advance(30_000)
   expect(w.record('s2').name).toBe('Sesión nueva')
   expect(w.record('s1').name).toBe('Sesión vieja')
+})
+
+// W10: la ventana abre una terminal con `PARK_HANDOFF=<token>` y deja el elemento esperando a `handoff:<token>`
+/** Los `run` que escribió el mod en cualquiera de sus registros (uno por proceso y apertura de sesión). */
+const ownRuns = (w: World) => [...w.files.entries()]
+  .filter(([file]) => file.startsWith(`${WS}/log/s-`))
+  .flatMap(([, text]) => text.split('\n').filter(Boolean).map(line => JSON.parse(line)))
+  .filter(event => event.type === 'run')
+  .map(event => `${event.id} → ${event.target}`)
+
+test('W10: al arrancar con PARK_HANDOFF, lo que espera a handoff:<token> pasa a esta sesión y llega a su caja; lo de otro token no se toca', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  writeExt(w, [
+    { type: 'add', id: 'x-ext:0', text: 'uno' },
+    { type: 'add', id: 'x-ext:1', text: 'de otra terminal' },
+    { type: 'add', id: 'x-ext:2', text: 'pendiente' },
+    { type: 'run', id: 'x-ext:0', target: 'handoff:tok123' },
+    { type: 'run', id: 'x-ext:1', target: 'handoff:otro' }
+  ])
+  await start($)
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s1'])
+  expect(w.kv.get('handoff-claimed:tok123')).toBe(1_000)
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
+  expect(types(w)).toEqual(['run x-ext:0', 'in-box x-ext:0'])
+  expect(w.toasts).toEqual([t('en', 'toast.inBox', { n: 1 })])
+  expect(w.prompts).toEqual([])
+})
+
+test('W10: sin PARK_HANDOFF no toma nada: lo que espera a una terminal no llega a esta sesión', async ($, on) => {
+  const w = world(on)
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.fills).toEqual([])
+})
+
+test('W10: con delivery send, lo tomado se envía como cualquier entrega', { options: { language: 'en', delivery: 'send' } }, async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(w.prompts).toEqual([{ text: 'uno', origin: expect.objectContaining({ kind: 'plugin', asUser: true }) }])
+  expect(types(w)).toEqual(['run x-ext:0', 'sent x-ext:0'])
+})
+
+test('W10: un token que ya consta como tomado (otra carga del mod, el proceso que heredó la variable) no se vuelve a tomar', async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' }, { 'handoff-claimed:tok123': 500 })
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  await w.clock.advance(POLL)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.fills).toEqual([])
+})
+
+test('W10: sin $.store el token se toma igual, y otro session.start del mismo proceso no lo vuelve a tomar', async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' }, 'fails')
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  await start($)
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s1'])
+  // otro elemento hacia el mismo token (la ventana nunca lo hace: muestra que el token ya se gastó)
+  writeExt(w, waitingFor(['uno', 'dos'], 'handoff:tok123'))
+  await start($)
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s1'])
+})
+
+test('W10: si al arrancar no se puede guardar, /park se registra igual y la sesión que sigue tras /clear lo toma', { options: { language: 'en' } }, async ($, on) => {
+  const w = world(on, { PARK_HANDOFF: 'tok123' })
+  writeExt(w, waitingFor(['uno'], 'handoff:tok123'))
+  w.writes.log = 'EBUSY: resource busy'
+  await start($)
+  expect(w.commands).toHaveLength(1)
+  expect(ownRuns(w)).toEqual([])
+  expect(w.kv.has('handoff-claimed:tok123')).toBe(false)
+  delete w.writes.log
+  w.session.id = 's2'
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } })
+  expect(ownRuns(w)).toEqual(['x-ext:0 → s2'])
+  await w.clock.advance(POLL)
+  expect(w.fills).toEqual(['uno'])
 })
