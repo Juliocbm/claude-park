@@ -1,16 +1,24 @@
 import { randomBytes } from 'node:crypto';
-import { watch, type FSWatcher } from 'node:fs';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import * as vscode from 'vscode';
-import { reduce, type Event } from '../../plugins/park/src/core/events.js';
+import { reduce, type Event, type Item } from '../../plugins/park/src/core/events.js';
 import { resolveLanguage, t } from '../../plugins/park/src/core/i18n.js';
 import { isAlive } from '../../plugins/park/src/core/sessions.js';
 import { createStore } from '../../plugins/park/src/core/store.js';
 import { toEvent, type PageMessage } from './actions.ts';
+import {
+  destinationsFor,
+  findClaudeExecutable,
+  terminalSpec,
+  vscodeOpenUri,
+  type Destination,
+  type WorkspaceSession,
+} from './destinations.ts';
 import { createNodeFs } from './fsNode.ts';
 import { renderPage } from './html.ts';
-import { newWriter, placeFor } from './place.ts';
+import { newWriter, placeFor, type Place } from './place.ts';
 import { buildStrings } from './strings.ts';
 import { buildModel, type Model, type SessionInfo } from './viewModel.ts';
 
@@ -47,6 +55,10 @@ class Pile implements vscode.Disposable {
   private warned = false;
   private gen = 0;
   private key = '';
+  private place: Place | null = null;
+  private items: Item[] = [];
+  private sessions: WorkspaceSession[] = [];
+  private warnedNoClaude = false;
   private readonly log = vscode.window.createOutputChannel('Park');
 
   constructor() {
@@ -61,6 +73,9 @@ class Pile implements vscode.Disposable {
     this.gen++;
     this.closeWatchers();
     this.key = key;
+    this.place = place;
+    this.items = [];
+    this.sessions = [];
     if (place === null) {
       this.store = null;
       this.dir = null;
@@ -192,6 +207,8 @@ class Pile implements vscode.Disposable {
         const record = byId.get(id);
         return record !== undefined && isAlive(record, now);
       });
+      this.items = items;
+      this.sessions = sessions as WorkspaceSession[];
       this.model = buildModel({ items, sent, sessions, now, root: '', lang, delivery: null });
       this.warned = false;
     } catch (err) {
@@ -231,7 +248,10 @@ class Pile implements vscode.Disposable {
       await this.refresh(true);
       return;
     }
-    if (msg?.type === 'run') return; // Task 6
+    if (msg?.type === 'run') {
+      await this.runItem(msg.id);
+      return;
+    }
     const lang = currentLang();
     const store = this.store;
     if (store === null) {
@@ -255,6 +275,79 @@ class Pile implements vscode.Disposable {
       return;
     }
     await this.refresh(false);
+  }
+
+  /** The native claude executable on PATH (never a .cmd/.bat/.ps1 shim), or null. */
+  private claudePath(): string | null {
+    const env = process.env;
+    const pathEnv = env.PATH ?? env.Path ?? env.path ?? '';
+    return findClaudeExecutable(pathEnv, process.platform, (p) => existsSync(p));
+  }
+
+  /** ▶: pick a destination, then deliver (session: a `run` event) or open a new/closed session and record the exit. */
+  private async runItem(id: unknown): Promise<void> {
+    const lang = currentLang();
+    const store = this.store;
+    const place = this.place;
+    if (store === null || place === null || typeof id !== 'string') return;
+    await this.refresh(false); // pick from fresh sessions and the item's current text
+    const item = this.items.find((i) => i.id === id);
+    if (!item || (item.status !== 'pending' && item.status !== 'waiting')) return;
+    const claudePath = this.claudePath();
+    const all = destinationsFor(item, this.sessions, Date.now(), place.root, lang, process.platform === 'win32');
+    const dests = claudePath === null ? all.filter((d) => d.kind !== 'newTerminal') : all;
+    const picks = dests.map((d) => ({
+      label: d.label,
+      detail: d.kind === 'session' ? d.detail : undefined,
+      dest: d,
+    }));
+    const pick = await vscode.window.showQuickPick(picks, { placeHolder: t(lang, 'ext.run') });
+    if (!pick) return; // cancelled: nothing is written
+    const d: Destination = pick.dest;
+    try {
+      if (d.kind === 'session') {
+        await store.append('run', id, { target: d.id }, Date.now());
+        await this.refresh(false);
+        return;
+      }
+      let target: string;
+      if (d.kind === 'newVscode') {
+        target = 'new-vscode';
+        await this.openLink(vscodeOpenUri(vscode.env.uriScheme, item.text));
+      } else if (claudePath !== null) {
+        target = d.kind === 'resume' ? d.id : 'new-terminal';
+        const spec = terminalSpec(d.kind === 'resume' ? 'resume' : 'new', item.text, {
+          id: d.kind === 'resume' ? d.id : undefined,
+          account: d.kind === 'resume' ? d.account : undefined,
+          home: homedir(),
+          root: place.root,
+          claudePath,
+        });
+        vscode.window.createTerminal(spec).show();
+      } else if (d.kind === 'resume') {
+        // Best effort, unverified live: the Claude Code link with session=<id>&prompt=...
+        target = d.id;
+        await this.openLink(vscodeOpenUri(vscode.env.uriScheme, item.text, d.id));
+        if (!this.warnedNoClaude) {
+          this.warnedNoClaude = true;
+          void vscode.window.showWarningMessage(t(lang, 'ext.noNativeClaude'));
+        }
+      } else {
+        return;
+      }
+      // `sent` only applies from waiting/in-box, so the item first goes to `waiting` on the synthetic target.
+      await store.append('run', id, { target }, Date.now());
+      await store.append('sent', id, { session: target, text: item.text }, Date.now());
+    } catch (err) {
+      this.log.appendLine(`run error: ${String(err)}`);
+      void vscode.window.showWarningMessage(t(lang, 'ext.writeError'));
+    }
+    await this.refresh(false);
+  }
+
+  private async openLink(uri: string): Promise<void> {
+    const ok = await vscode.env.openExternal(vscode.Uri.parse(uri));
+    if (!ok) throw new Error('openExternal declined');
   }
 
   dispose(): void {
