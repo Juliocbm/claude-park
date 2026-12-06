@@ -1,0 +1,73 @@
+name: Publish extension
+
+# Publishing a GitHub release publishes the VS Code window of that version to the VS Code Marketplace and Open VSX,
+# and attaches its .vsix to the release. Run it by hand on the release's tag to retry: a store that already has the
+# version skips it.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # The extension's tests run where CI runs them
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # attach the .vsix to the release
+      id-token: write # Trusted Publishing on both stores: no store token is kept as a secret
+    defaults:
+      run:
+        working-directory: extension
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      - name: Check that the release and the extension have the same version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$EVENT" = release ] && [ "$TAG" != "v$version" ]; then
+            echo "The release is $TAG but the extension is $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - id: package
+        run: npx vsce package --out park.vsix
+
+      # Each store is published even if the other one fails, so a retry only has to finish what is missing
+      - name: Publish to the VS Code Marketplace
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npx vsce publish --oidc --packagePath park.vsix --skip-duplicate
+
+      - name: Publish to Open VSX
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npx --yes ovsx@1.4.0 publish park.vsix --trusted-publishing --skip-duplicate
+
+      - name: Attach the .vsix to the release
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release upload "v$VERSION" park.vsix --clobber
