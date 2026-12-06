@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # The plugin tests simulate a Windows session (C: paths), and the engine resolves
+    # file paths on the host: they only hold on Windows
+    runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
