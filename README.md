@@ -103,8 +103,11 @@ claude plugin install park@claude-park
 
 ### 2. The VS Code window (optional)
 
-Download `park-<version>.vsix` from the [latest release](https://github.com/Juliocbm/claude-park/releases/latest) and
-run **Extensions: Install from VSIX…** from VS Code's command palette. Without it, Park works with the commands.
+Search for **Park** in VS Code's Extensions view, or get it from the
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=juliocbm.park). Editors that use Open VSX
+have it on [Open VSX](https://open-vsx.org/extension/juliocbm/park). Each
+[release](https://github.com/Juliocbm/claude-park/releases/latest) also has its `.vsix`. Without the window, Park works
+with the commands.
 
 The window and the plugin share the same pile (`~/.park`), so what you park with `/park` shows up in the window and
 vice versa. Delivering to a conversation that is already open needs the plugin (that session delivers the text when

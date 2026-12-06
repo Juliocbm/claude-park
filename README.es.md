@@ -102,9 +102,11 @@ claude plugin install park@claude-park
 
 ### 2. La ventanita de VS Code (opcional)
 
-Descarga `park-<versión>.vsix` de la [última versión](https://github.com/Juliocbm/claude-park/releases/latest) y
-ejecuta **Extensions: Install from VSIX…** en la paleta de comandos de VS Code. Sin ella, Park funciona con los
-comandos.
+Busca **Park** en la vista de Extensiones de VS Code o instálala desde el
+[VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=juliocbm.park). Los editores que usan Open
+VSX la tienen en [Open VSX](https://open-vsx.org/extension/juliocbm/park). Cada
+[versión](https://github.com/Juliocbm/claude-park/releases/latest) trae también su `.vsix`. Sin la ventanita, Park
+funciona con los comandos.
 
 La ventanita y el plugin comparten la misma pila (`~/.park`): lo que aparcas con `/park` aparece en la ventanita y al
 revés. Entregar a una conversación que ya está abierta necesita el plugin (esa sesión entrega el texto cuando Claude
