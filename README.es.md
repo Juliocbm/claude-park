@@ -13,6 +13,8 @@
 <p align="center">
   <a href="https://github.com/Juliocbm/claude-park/actions/workflows/ci.yml"><img src="https://github.com/Juliocbm/claude-park/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/Juliocbm/claude-park/releases/latest"><img src="https://img.shields.io/github/v/release/Juliocbm/claude-park?color=C2410C" alt="Última versión"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=juliocbm.park"><img src="https://vsmarketplacebadges.dev/version-short/juliocbm.park.svg" alt="Versión en el VS Code Marketplace"></a>
+  <a href="https://open-vsx.org/extension/juliocbm/park"><img src="https://img.shields.io/open-vsx/v/juliocbm/park?label=Open%20VSX&color=A60EE5" alt="Versión en Open VSX"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Juliocbm/claude-park?color=blue" alt="Licencia: MIT"></a>
   <a href="#instalación"><img src="https://img.shields.io/badge/Claude%20Code-%E2%89%A5%202.1.332-D97757" alt="Claude Code 2.1.332 o posterior"></a>
   <a href="#instalación"><img src="https://img.shields.io/badge/VS%20Code-%E2%89%A5%201.74-007ACC" alt="VS Code 1.74 o posterior"></a>
