@@ -108,8 +108,8 @@ ventanita de VS Code abre las conversaciones directamente).
 - **Cada proyecto tiene su propia pila.** Lo que aparcas en un proyecto no aparece en otro.
 - **En una terminal de VS Code, el atajo se lo queda la terminal.** Mientras una terminal tiene el foco, Ctrl+Alt+P no
   llega a Park. Para que funcione ahí también, agrega `park.add` al ajuste `terminal.integrated.commandsToSkipShell`.
-- **La ventanita necesita una carpeta de confianza.** En modo restringido VS Code apaga la ventanita de Park (y también
-  Claude Code). Haz clic en *Restricted Mode* en la barra de estado y elige *Trust* (Confiar).
+- **La ventanita necesita una carpeta de confianza.** En modo restringido VS Code apaga la ventanita de Park
+  (y también Claude Code). Haz clic en *Restricted Mode* en la barra de estado y elige *Trust* (Confiar).
 - **Abrir una conversación desde la ventanita tiene requisitos.** Una conversación nueva en VS Code necesita la
   extensión de Claude Code. Una nueva o reabierta en una terminal necesita el instalador nativo de Claude Code (en
   Windows, `claude.exe`; el `claude.cmd` de npm solo no basta) y el plugin park 0.1.1 o posterior en la cuenta de
