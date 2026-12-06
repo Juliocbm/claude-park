@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo-es.png" width="436" alt="La ventanita de Park en VS Code: cuatro ideas aparcadas, la primera en espera de que Claude termine">
+  <img src="assets/demo-es.png" width="452" alt="La ventanita de Park en VS Code: cuatro ideas aparcadas, la primera en espera de que Claude termine">
 </p>
 
 ## El problema

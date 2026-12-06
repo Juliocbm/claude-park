@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/demo-en.png" width="436" alt="The Park window in VS Code: four parked ideas, the first one waiting for Claude to finish">
+  <img src="assets/demo-en.png" width="452" alt="The Park window in VS Code: four parked ideas, the first one waiting for Claude to finish">
 </p>
 
 ## The problem
