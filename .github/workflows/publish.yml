@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write # attach the .vsix to the release
-      id-token: write # Trusted Publishing on both stores: no store token is kept as a secret
+      id-token: write # Trusted Publishing
     defaults:
       run:
         working-directory: extension
@@ -63,7 +63,11 @@ jobs:
 
       - name: Publish to Open VSX
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: npx --yes ovsx@1.4.0 publish park.vsix --trusted-publishing --skip-duplicate
+        # With the OVSX_PAT secret it publishes as a member of the juliocbm namespace. Without it, ovsx uses Trusted
+        # Publishing, which Open VSX allows once the namespace's ownership is granted and the workflow registered there
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx@1.4.0 publish park.vsix --skip-duplicate
 
       - name: Attach the .vsix to the release
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
