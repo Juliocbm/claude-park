@@ -32,6 +32,21 @@ test('the extension icon is a square PNG of at least 128x128', () => {
   assert.ok(width >= 128, `the icon is ${width}px wide`);
 });
 
+test('the store README links its images by absolute https URL, none of them SVG', () => {
+  // vsce resolves a relative image against the repository's extension/ folder, where the images don't live: on the
+  // Marketplace and Open VSX it would show up broken. Both stores refuse SVG images in the README.
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const images = [
+    ...[...readme.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g)].map((m) => m[1]),
+    ...[...readme.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]),
+  ];
+  assert.ok(images.length > 0);
+  for (const src of images) {
+    assert.match(src, /^https:\/\//, src);
+    assert.doesNotMatch(src, /\.svg(\?|$)/i, src);
+  }
+});
+
 test('every %key% exists in both nls files', () => {
   const keys = [...JSON.stringify(pkg).matchAll(/"%([^%"]+)%"/g)].map((m) => m[1]);
   assert.ok(keys.length > 0);

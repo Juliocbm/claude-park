@@ -3,11 +3,11 @@
   "displayName": "%displayName%",
   "description": "%description%",
   "icon": "media/icon.png",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "juliocbm",
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/Juliocbm/claude-park.git", "directory": "extension" },
-  "homepage": "https://github.com/Juliocbm/claude-park#readme",
+  "homepage": "https://juliocbm.github.io/claude-park/",
   "bugs": { "url": "https://github.com/Juliocbm/claude-park/issues" },
   "type": "module",
   "main": "./dist/extension.cjs",
@@ -15,7 +15,11 @@
     "vscode": "^1.74.0",
     "node": ">=22.18"
   },
-  "categories": ["Other"],
+  "categories": ["AI", "Chat"],
+  "keywords": ["claude", "claude code", "prompts", "queue", "backlog", "ideas", "notes", "ai", "chat", "agent"],
+  "pricing": "Free",
+  "galleryBanner": { "color": "#0b0d12", "theme": "dark" },
+  "qna": "https://github.com/Juliocbm/claude-park/issues",
   "activationEvents": [],
   "contributes": {
     "viewsContainers": {

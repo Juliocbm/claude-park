@@ -1,34 +1,81 @@
-# Park for VS Code
+# Park
 
-The window of [Park](https://github.com/Juliocbm/claude-park): a parking lot for your ideas while Claude Code keeps working.
+**Park your ideas. Claude keeps working.**
 
-- A **Park** icon in the Activity Bar shows the pile of ideas you parked in the current project.
-- Add one from almost anywhere with **Ctrl+Alt+P** (Cmd+Alt+P on macOS); edit, delete, or reorder by dragging. While a
-  terminal has focus the shortcut goes to the terminal, unless you add `park.add` to the
+A parking lot for the prompts you think of while Claude Code is busy. Set them aside in a second, without
+interrupting Claude or spending quota, and send them when *you* decide.
+
+<img src="https://raw.githubusercontent.com/Juliocbm/claude-park/main/assets/demo-en.png" width="452" alt="The Park window in VS Code: four parked ideas, the first one waiting for Claude to finish">
+
+## Why Park
+
+You gave Claude a long task, and while it works the ideas keep coming. Typing them in the chat derails Claude,
+opening another conversation burns your quota twice, and keeping them in your head means losing them. Park is the
+fourth option:
+
+- 🎯 **It never derails Claude.** Nothing you park reaches it until it finishes what it's doing.
+- 🪙 **It spends no quota.** Parking, viewing, reordering and deleting don't use the AI. Only what you send counts,
+  like any message.
+- 💾 **Nothing gets forgotten.** Your pile survives closing VS Code or restarting your computer, and it works across
+  all your Claude accounts.
+- ⏳ **It waits its turn.** If the conversation is busy, Park waits for Claude to finish, then types your idea into
+  the chat box.
+- 🧭 **It goes where you want.** The conversation where the idea came up, another one you have open, a brand-new one,
+  or a closed one that Park reopens.
+- ✋ **You're in charge.** Nothing runs on its own. By default the text waits in the chat box until you press Enter.
+
+## How it works
+
+1. **Park it.** Press **Ctrl+Alt+P** (**Cmd+Alt+P** on macOS) from almost anywhere, or type `/park <text>` in the
+   Claude chat. It's saved instantly: Claude doesn't see it.
+2. **Shape your pile.** The **Park** icon in the Activity Bar shows everything you parked in the project. Reorder by
+   dragging, edit, delete.
+3. **Run it when you're ready.** Press **▶** and choose where it goes: a Claude conversation you have open, a new one
+   in VS Code or in a terminal, or a closed one. If that conversation is busy, Park waits for Claude to finish; then
+   the text appears in the chat box and you press Enter.
+
+## Get started
+
+1. Install this extension.
+2. Install the **park** plugin in Claude Code. The VS Code chat has no `/plugin`, so run this in a terminal:
+
+   ```
+   claude plugin marketplace add Juliocbm/claude-park
+   claude plugin install park@claude-park
+   ```
+
+The plugin gives you the `/park` commands and delivers your ideas to conversations that are already open, or that the
+window opens in a terminal. A new VS Code conversation works without it and leaves the text in the box for you to press
+Enter. The window and the plugin share the same pile (`~/.park`).
+
+**Requirements:** VS Code 1.74 or newer, and Claude Code 2.1.332 or newer.
+
+## Settings
+
+- `park.language`: the language of the window. `auto` (the default) follows VS Code; or `en`, `es`.
+- How ideas are delivered (left in the box, or sent as soon as Claude is free) is set in Claude Code's `/config`,
+  plugin "park".
+
+## Good to know
+
+- **The window needs a trusted folder.** In Restricted Mode VS Code turns it off (and Claude Code too). Click
+  *Restricted Mode* in the status bar and choose *Trust*.
+- **In a VS Code terminal, the shortcut goes to the terminal.** To make it work there too, add `park.add` to the
   `terminal.integrated.commandsToSkipShell` setting.
-- Press **▶** to send an idea to a Claude session you have open, to a new VS Code session, to a new terminal session, or to a closed session (resumed).
-- **Run now** stops waiting for background work; **Sent** keeps what you already delivered; the delivery status shows at the bottom.
-- The language follows VS Code, or set `park.language` (`auto`, `en`, `es`).
+- **A new VS Code conversation needs the Claude Code extension;** without it that option is not offered.
+- **Terminal conversations (new or reopened) need Claude Code's native installer:** on Windows, `claude.exe` (the npm
+  `claude.cmd` alone is not enough). They also need the park plugin 0.1.1 or newer in the Claude account the
+  conversation runs under; to reopen conversations from several accounts, install it in each one.
+- **On macOS and Linux, open the folder by its real path.** Through a symbolic link, the window and your conversations
+  can end up with different piles.
+- **Run now** stops waiting for background work Claude left running; **Sent** keeps what you already delivered.
 
-## Install
+## Learn more
 
-Download `park-<version>.vsix` from the [Releases](https://github.com/Juliocbm/claude-park/releases) page, then run **Extensions: Install from VSIX…** from the command palette.
+[Website](https://juliocbm.github.io/claude-park/) ·
+[Full documentation](https://github.com/Juliocbm/claude-park#readme) ·
+[Español](https://github.com/Juliocbm/claude-park/blob/main/README.es.md) ·
+[Report an issue](https://github.com/Juliocbm/claude-park/issues)
 
-## Requirements
-
-VS Code 1.74 or newer. Delivering to a Claude session that is already open needs the **park** plugin installed in Claude Code (the VS Code chat has no `/plugin`, so in a terminal run `claude plugin marketplace add Juliocbm/claude-park`, then `claude plugin install park@claude-park`), and so does a session the window opens in a terminal, new or reopened: the terminal starts without the text and the plugin in that session puts it in the box (or sends it, with the `send` delivery option). A new VS Code session works without the plugin and leaves the text in the box for you to press Enter. The window and the plugin share the same pile (`~/.park`).
-
-Limits:
-
-- The window needs a trusted folder: in Restricted Mode VS Code turns it off (and Claude Code too). Click *Restricted
-  Mode* in the status bar and choose *Trust*.
-- A new VS Code session needs the Claude Code extension; without it that option is not offered.
-- The terminal options (a new session, or reopening a closed one) need Claude Code's native installer: on Windows,
-  `claude.exe` (the npm `claude.cmd` alone is not enough). They also need the park plugin 0.1.1 or newer in the Claude
-  account the session runs under; to reopen sessions from several accounts, install it in each one.
-- On macOS and Linux, open the folder by its real path: through a symbolic link, the window and your sessions can use
-  different piles.
-
-Full documentation: [README](https://github.com/Juliocbm/claude-park#readme) · [Español](https://github.com/Juliocbm/claude-park/blob/main/README.es.md)
-
-[MIT](LICENSE)
+[MIT](https://github.com/Juliocbm/claude-park/blob/main/LICENSE). Park is an independent project, not affiliated with
+or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.

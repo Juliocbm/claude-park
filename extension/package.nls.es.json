@@ -1,6 +1,6 @@
 {
   "displayName": "Park",
-  "description": "Una pila compartida de cosas a las que volver, desde Claude Code y VS Code.",
+  "description": "Aparca los prompts que se te ocurren mientras Claude Code trabaja y mándalos cuando quieras. Sin interrupciones y sin gastar cuota.",
   "container.title": "Park",
   "view.name": "Pila",
   "cmd.add": "Park: Agregar a la pila",

@@ -1,6 +1,6 @@
 {
   "displayName": "Park",
-  "description": "A shared pile of things to come back to, from Claude Code and VS Code.",
+  "description": "Park the prompts you think of while Claude Code works, and send them when you are ready. No interruptions, no extra quota.",
   "container.title": "Park",
   "view.name": "Pile",
   "cmd.add": "Park: Add to the pile",
