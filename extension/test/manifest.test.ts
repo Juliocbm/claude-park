@@ -23,6 +23,15 @@ test('manifest contributes', () => {
   assert.equal(c.configuration.properties['park.language'].default, 'auto');
 });
 
+test('the extension icon is a square PNG of at least 128x128', () => {
+  assert.equal(pkg.icon, 'media/icon.png');
+  const png = readFileSync(new URL(`../${pkg.icon}`, import.meta.url));
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const width = png.readUInt32BE(16);
+  assert.equal(png.readUInt32BE(20), width);
+  assert.ok(width >= 128, `the icon is ${width}px wide`);
+});
+
 test('every %key% exists in both nls files', () => {
   const keys = [...JSON.stringify(pkg).matchAll(/"%([^%"]+)%"/g)].map((m) => m[1]);
   assert.ok(keys.length > 0);
