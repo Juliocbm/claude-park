@@ -75,7 +75,8 @@ Enter. The window and the plugin share the same pile (`~/.park`).
 [Website](https://juliocbm.github.io/claude-park/) ·
 [Full documentation](https://github.com/Juliocbm/claude-park#readme) ·
 [Español](https://github.com/Juliocbm/claude-park/blob/main/README.es.md) ·
-[Report an issue](https://github.com/Juliocbm/claude-park/issues)
+[Report an issue](https://github.com/Juliocbm/claude-park/issues) ·
+[Sponsor](https://github.com/sponsors/Juliocbm)
 
 [MIT](https://github.com/Juliocbm/claude-park/blob/main/LICENSE). Park is an independent project, not affiliated with
 or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic.

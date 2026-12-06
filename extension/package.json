@@ -20,6 +20,7 @@
   "pricing": "Free",
   "galleryBanner": { "color": "#0b0d12", "theme": "dark" },
   "qna": "https://github.com/Juliocbm/claude-park/issues",
+  "sponsor": { "url": "https://github.com/sponsors/Juliocbm" },
   "activationEvents": [],
   "contributes": {
     "viewsContainers": {

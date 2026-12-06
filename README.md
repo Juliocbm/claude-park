@@ -23,6 +23,7 @@
   <a href="#install">Install</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#commands">Commands</a> ·
+  <a href="https://github.com/sponsors/Juliocbm">Sponsor</a> ·
   <a href="README.es.md">Español</a>
 </p>
 
@@ -189,6 +190,10 @@ cd extension && npm ci && npm test && npm run package
 ```
 
 To try the plugin from your clone, start Claude Code with `claude --plugin-dir ./plugins/park`.
+
+## Support Park
+
+Park is free. If it saves you time, you can support it on [GitHub Sponsors](https://github.com/sponsors/Juliocbm).
 
 ## License
 
