@@ -1,7 +1,7 @@
 name: Publish extension
 
 # Publishing a GitHub release publishes the VS Code window of that version to the VS Code Marketplace and Open VSX,
-# and attaches its .vsix to the release. Run it by hand on the release's tag to retry: a store that already has the
+# and attaches its .vsix to the release. To retry, run it by hand on the release's tag: a store that already has the
 # version skips it.
 on:
   release:
@@ -40,21 +40,22 @@ jobs:
       - run: npm run build
       - run: npm test
 
-      - name: Check that the release and the extension have the same version
+      # Only a release tag is published, whichever way the workflow was started
+      - name: Check that the workflow runs on the tag of the extension's version
         id: version
-        env:
-          EVENT: ${{ github.event_name }}
-          TAG: ${{ github.event.release.tag_name }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          if [ "$EVENT" = release ] && [ "$TAG" != "v$version" ]; then
-            echo "The release is $TAG but the extension is $version" >&2
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "The extension is $version, so this must run on the tag v$version, not on $GITHUB_REF" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "vsix=park-$version.vsix" >> "$GITHUB_OUTPUT"
 
       - id: package
-        run: npx vsce package --out park.vsix
+        env:
+          VSIX: ${{ steps.version.outputs.vsix }}
+        run: npx vsce package --out "$VSIX"
 
       # Each store is published even if the other one fails, so a retry only has to finish what is missing. Open VSX
       # goes first: it holds back the first version of an extension whose namespace has extensions on the Marketplace
@@ -66,7 +67,8 @@ jobs:
         # Publishing, which Open VSX allows once the namespace's ownership is granted and the workflow registered there
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx --yes ovsx@1.4.0 publish park.vsix --skip-duplicate
+          VSIX: ${{ steps.version.outputs.vsix }}
+        run: npx --yes ovsx@1.4.0 publish "$VSIX" --skip-duplicate
 
       # Open VSX scans a version before serving it; the Marketplace waits until it does (see above)
       - name: Wait until Open VSX serves the version
@@ -83,11 +85,14 @@ jobs:
 
       - name: Publish to the VS Code Marketplace
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: npx vsce publish --oidc --packagePath park.vsix --skip-duplicate
+        env:
+          VSIX: ${{ steps.version.outputs.vsix }}
+        run: npx vsce publish --oidc --packagePath "$VSIX" --skip-duplicate
 
       - name: Attach the .vsix to the release
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: gh release upload "v$VERSION" park.vsix --clobber
+          VSIX: ${{ steps.version.outputs.vsix }}
+        run: gh release upload "v$VERSION" "$VSIX" --clobber
