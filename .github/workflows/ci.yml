@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Core tests
+        run: npm run test:node
+
+      # The oldest Claude Code the plugin supports (engines in plugin.json)
+      - name: Install Claude Code
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
+
+      - name: Validate the marketplace and the plugin
+        run: npm run validate
+
+      - name: Plugin tests
+        run: npm run test:mod
+
+      - name: Install the extension's dependencies
+        working-directory: extension
+        run: npm ci
+
+      - name: Type-check and build the extension
+        working-directory: extension
+        run: npm run build
+
+      - name: Extension tests
+        working-directory: extension
+        run: npm test
+
+      - name: Package the extension
+        working-directory: extension
+        run: npx vsce package --out park.vsix
