@@ -95,16 +95,16 @@ export function buildModel(input: ModelInput): Model {
   const { items, sent, sessions, now, lang, delivery } = input;
   const byId = new Map(sessions.map((s) => [s.id, s]));
 
-  /** `name · state[ · account]` for a session id; closed when absent or its beat is stale. */
-  const describe = (id: string, related: Item['related']): { name: string; label: string } => {
+  /** `name · state[ · account]` (and the same without the name) for a session id; closed when absent or its beat is stale. */
+  const describe = (id: string, related: Item['related']): { name: string; label: string; short: string } => {
     const record = byId.get(id);
     const own = related && related.session === id ? related : null;
     const name = record?.name || own?.name || id.slice(0, 8);
     const account = record?.account ?? own?.account ?? 'default';
     const state = record && isAlive(record, now) ? record.state : 'closed';
-    let label = `${name} · ${t(lang, `ext.state.${state}`)}`;
-    if (account !== 'default') label += ` · ${account}`;
-    return { name, label };
+    let short = t(lang, `ext.state.${state}`);
+    if (account !== 'default') short += ` · ${account}`;
+    return { name, label: `${name} · ${short}`, short };
   };
 
   const rows: Row[] = items.map((item, i) => {
@@ -114,7 +114,7 @@ export function buildModel(input: ModelInput): Model {
     let sessionLabel = '';
     if ((waiting || inBox) && item.target) {
       const d = describe(item.target, item.related);
-      sessionLabel = d.label;
+      sessionLabel = d.short; // the status label already names the session
       statusLabel = t(lang, waiting ? 'ext.waiting' : 'ext.inBox', { session: d.name });
     } else {
       if (item.related) sessionLabel = describe(item.related.session, item.related).label;

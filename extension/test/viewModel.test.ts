@@ -31,7 +31,7 @@ test('waiting toward a live busy session shows the waiting label and the state',
   assert.equal(r.n, 1);
   assert.equal(r.status, 'waiting');
   assert.equal(r.statusLabel, t('en', 'ext.waiting', { session: 'api' }));
-  assert.equal(r.sessionLabel, `api · ${t('en', 'ext.state.busy')}`);
+  assert.equal(r.sessionLabel, t('en', 'ext.state.busy'));
   assert.equal(r.firstLine, 'one');
   assert.equal(r.canNow, true);
   assert.equal(r.canRun, true);
@@ -59,7 +59,7 @@ test('in-box can cancel but not now or run; non-default account is shown', () =>
   const r = m.rows[0];
   assert.equal(r.status, 'in-box');
   assert.equal(r.statusLabel, t('en', 'ext.inBox', { session: 'web' }));
-  assert.equal(r.sessionLabel, `web · ${t('en', 'ext.state.idle')} · work`);
+  assert.equal(r.sessionLabel, `${t('en', 'ext.state.idle')} · work`);
   assert.equal(r.canCancel, true);
   assert.equal(r.canNow, false);
   assert.equal(r.canRun, false);
