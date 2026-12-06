@@ -19,7 +19,7 @@ jobs:
   publish:
     # The extension's tests run where CI runs them
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: write # attach the .vsix to the release
       id-token: write # Trusted Publishing
@@ -56,18 +56,34 @@ jobs:
       - id: package
         run: npx vsce package --out park.vsix
 
-      # Each store is published even if the other one fails, so a retry only has to finish what is missing
-      - name: Publish to the VS Code Marketplace
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        run: npx vsce publish --oidc --packagePath park.vsix --skip-duplicate
-
+      # Each store is published even if the other one fails, so a retry only has to finish what is missing. Open VSX
+      # goes first: it holds back the first version of an extension whose namespace has extensions on the Marketplace
+      # but is not verified on Open VSX, so publishing it there before the Marketplace has one keeps it from being held
       - name: Publish to Open VSX
+        id: openvsx
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         # With the OVSX_PAT secret it publishes as a member of the juliocbm namespace. Without it, ovsx uses Trusted
         # Publishing, which Open VSX allows once the namespace's ownership is granted and the workflow registered there
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: npx --yes ovsx@1.4.0 publish park.vsix --skip-duplicate
+
+      # Open VSX scans a version before serving it; the Marketplace waits until it does (see above)
+      - name: Wait until Open VSX serves the version
+        if: ${{ !cancelled() && steps.openvsx.outcome == 'success' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          for attempt in $(seq 30); do
+            if curl -sf "https://open-vsx.org/api/juliocbm/park/$VERSION" > /dev/null; then exit 0; fi
+            sleep 30
+          done
+          echo "Open VSX has not served juliocbm.park $VERSION after 15 minutes: check its status on open-vsx.org" >&2
+          exit 1
+
+      - name: Publish to the VS Code Marketplace
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npx vsce publish --oidc --packagePath park.vsix --skip-duplicate
 
       - name: Attach the .vsix to the release
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
