@@ -109,6 +109,8 @@ new one. From the terminal, a new conversation gets the text copied to your clip
 - **Each project has its own pile.** What you park in one project doesn't show up in another.
 - **In a VS Code terminal, the shortcut goes to the terminal.** While a terminal has focus, Ctrl+Alt+P doesn't reach
   Park. To make it work there too, add `park.add` to the `terminal.integrated.commandsToSkipShell` setting.
+- **The window needs a trusted folder.** In Restricted Mode VS Code turns Park's window off (and Claude Code too).
+  Click *Restricted Mode* in the status bar and choose *Trust*.
 - **Opening a conversation from the window has requirements.** A new VS Code conversation needs the Claude Code
   extension. A new or reopened conversation in a terminal needs Claude Code's native installer (on Windows,
   `claude.exe`; the npm `claude.cmd` alone isn't enough) and the park plugin 0.1.1 or newer in the Claude account it

@@ -20,6 +20,8 @@ VS Code 1.74 or newer. Delivering to a Claude session that is already open needs
 
 Limits:
 
+- The window needs a trusted folder: in Restricted Mode VS Code turns it off (and Claude Code too). Click *Restricted
+  Mode* in the status bar and choose *Trust*.
 - A new VS Code session needs the Claude Code extension; without it that option is not offered.
 - The terminal options (a new session, or reopening a closed one) need Claude Code's native installer: on Windows,
   `claude.exe` (the npm `claude.cmd` alone is not enough). They also need the park plugin 0.1.1 or newer in the Claude
