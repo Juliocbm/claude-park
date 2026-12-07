@@ -26,6 +26,7 @@
   <a href="#how-it-works">How it works</a> ·
   <a href="#commands">Commands</a> ·
   <a href="https://github.com/sponsors/Juliocbm">Sponsor</a> ·
+  <a href="https://ko-fi.com/juliocbm">Ko-fi</a> ·
   <a href="README.es.md">Español</a>
 </p>
 
@@ -198,7 +199,7 @@ To try the plugin from your clone, start Claude Code with `claude --plugin-dir .
 
 ## Support Park
 
-Park is free. If it saves you time, you can support it on [GitHub Sponsors](https://github.com/sponsors/Juliocbm).
+Park is free. If it saves you time, you can support it on [GitHub Sponsors](https://github.com/sponsors/Juliocbm) or [Ko-fi](https://ko-fi.com/juliocbm).
 
 ## License
 
